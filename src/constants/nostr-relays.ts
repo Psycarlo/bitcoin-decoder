@@ -4,6 +4,8 @@ export const NOSTR_RELAYS = {
   nosLol: 'wss://nos.lol',
   primal: 'wss://relay.primal.net',
   snort: 'wss://relay.snort.social',
+  purplePages: 'wss://purplepag.es',
+  /** @deprecated Unreachable; no longer in `DEFAULT_NOSTR_RELAYS`. */
   nostrBand: 'wss://relay.nostr.band'
 } as const
 
@@ -13,7 +15,7 @@ export type NostrRelayUrl =
 
 /** Default relays used when no `relays` option is supplied. */
 export const DEFAULT_NOSTR_RELAYS: NostrRelayUrl[] = [
-  NOSTR_RELAYS.nostrBand,
+  NOSTR_RELAYS.purplePages,
   NOSTR_RELAYS.primal,
   NOSTR_RELAYS.nosLol,
   NOSTR_RELAYS.damus,
