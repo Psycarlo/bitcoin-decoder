@@ -20,10 +20,11 @@
     "url": "https://psycarlo.com"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsdown",
     "test": "bun test --path-ignore-patterns=\"**/live.test.ts\"",
     "test:coverage": "bun test --coverage --path-ignore-patterns=\"**/live.test.ts\"",
     "test:live": "bun test tests/live.test.ts",
+    "test:dist": "bun run build && node tests/dist.smoke.mjs",
     "type-check": "tsc --noEmit",
     "check": "ultracite check",
     "fix": "ultracite fix",
@@ -33,14 +34,17 @@
     "@noble/curves": "^2.3.0",
     "@noble/hashes": "^2.3.0",
     "@scure/base": "^2.3.0",
-    "bip-321": "^0.0.11",
+    "bitcoinjs-lib": "^7.0.0",
     "light-bolt11-decoder": "^3.2.0",
+    "light-bolt12-decoder": "^1.0.3",
     "nostr-tools": "^2.24.2"
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.0",
     "@types/bun": "^1.3.9",
+    "bip-321": "^0.0.11",
     "bun-types": "1.3.9",
+    "tsdown": "^0.23.8",
     "typescript": "^5.9.3",
     "ultracite": "7.2.3"
   },
