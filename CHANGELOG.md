@@ -5,16 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Fixed
-
-- Package now loads in Node.js. `dist/index.js` failed with `ERR_UNSUPPORTED_DIR_IMPORT` because `tsc` emitted extensionless relative imports, and `bip-321` ships raw TypeScript that Node refuses to load from `node_modules` ([#13](https://github.com/Psycarlo/bitcoin-decoder/issues/13)).
-- Type declarations resolve under `moduleResolution: node16`/`nodenext`; they previously degraded to `any`.
+## [0.10.0] - 2026-12-04
 
 ### Changed
 
 - Build uses `tsdown`, emitting a single `dist/index.js` and `dist/index.d.ts`. `bip-321` is bundled and moved to `devDependencies`; its runtime deps `bitcoinjs-lib` and `light-bolt12-decoder` are now direct dependencies.
+
+### Fixed
+
+- Package now loads in Node.js. `dist/index.js` failed with `ERR_UNSUPPORTED_DIR_IMPORT` because `tsc` emitted extensionless relative imports, and `bip-321` ships raw TypeScript that Node refuses to load from `node_modules`. Thanks [@trackoor](https://github.com/trackoor) ([#13](https://github.com/Psycarlo/bitcoin-decoder/issues/13)).
+- Type declarations resolve under `moduleResolution: node16`/`nodenext`; they previously degraded to `any`.
 
 ## [0.9.0] - 2026-09-21
 
