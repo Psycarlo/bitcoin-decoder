@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Package now loads in Node.js. `dist/index.js` failed with `ERR_UNSUPPORTED_DIR_IMPORT` because `tsc` emitted extensionless relative imports, and `bip-321` ships raw TypeScript that Node refuses to load from `node_modules`. Thanks [@trackoor](https://github.com/trackoor) ([#13](https://github.com/Psycarlo/bitcoin-decoder/issues/13)).
 - Type declarations resolve under `moduleResolution: node16`/`nodenext`; they previously degraded to `any`.
+- Nostr profile fetches with default relays no longer wait the full timeout. `wss://relay.nostr.band` is unreachable and was replaced in `DEFAULT_NOSTR_RELAYS` by `wss://purplepag.es` (`NOSTR_RELAYS.purplePages`), a relay that indexes profiles. `NOSTR_RELAYS.nostrBand` is deprecated.
 
 ## [0.9.0] - 2026-09-21
 
