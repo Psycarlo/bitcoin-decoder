@@ -99,12 +99,16 @@ async function decodeBip321(input: string): Promise<SuccessPayload> {
 
   const destination = first.destination
   const destinations = parsedDestinations.map((pd) => pd.destination)
+  // The first rail may be one that states no network, like a Lightning address.
+  const network = destinations
+    .map(({ value }) => getNetwork(value))
+    .find((candidate) => candidate !== undefined)
 
   return {
     input,
     destination,
     destinations,
-    network: getNetwork(destination.value) || 'unknown',
+    network: network ?? 'unknown',
     metadata: first.metadata
   }
 }

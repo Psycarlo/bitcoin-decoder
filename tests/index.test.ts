@@ -356,6 +356,21 @@ describe('Bitcoin Decode', () => {
         }
       })
 
+      it('should read the network of a BIP-321 URI from a rail that states it', async () => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(payRequest))
+        const onchain = bitcoinAddresses.testnet.p2pkh.valid
+
+        const result = await decode(
+          `bitcoin:${onchain}?lightning=user@example.com`
+        )
+
+        expect(result).toMatchObject({
+          valid: true,
+          destination: { type: 'lnaddress' },
+          network: 'testnet'
+        })
+      })
+
       it('should reject a second @ without contacting any host', async () => {
         const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
           Response.json(payRequest)
