@@ -26,6 +26,8 @@ Most decoders run fully offline, but transaction lookup (`opts.transaction.fetch
 
 Your IP and the queried txid/npub leak to whoever runs them. Pass `opts.transaction.endpoint` / `opts.nostr.relays` to point at your own infrastructure if that matters.
 
+Lightning addresses and LNURLs, including those inside BIP-321 URIs, are always checked with a request to the host that they name, which then sees your IP.
+
 ## Features
 
 See [FEATURES.md](FEATURES.md) for the full list of supported formats.

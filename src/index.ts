@@ -225,9 +225,10 @@ async function enrichWithProfile(
  * The format is auto-detected from the input. This function never throws —
  * failures are returned as `{ valid: false, errorCode, errorMessage }`.
  *
- * Network lookups are opt-in: Nostr profile fetch (`opts.nostr.fetchProfile`)
- * and transaction lookup (`opts.transaction.fetch`). Everything else decodes
- * fully offline.
+ * Lightning addresses and LNURLs, including those inside BIP-321 URIs, are
+ * checked with a request to the host that they name. Two other lookups are
+ * opt-in: Nostr profile fetch (`opts.nostr.fetchProfile`) and transaction
+ * lookup (`opts.transaction.fetch`). Everything else decodes fully offline.
  *
  * @param input - The raw string to decode.
  * @param opts - Optional Nostr / transaction / PSBT decode options.
