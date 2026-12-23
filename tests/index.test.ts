@@ -690,6 +690,22 @@ describe('Bitcoin Decode', () => {
         expect(result.network).toBe('mainnet')
       })
 
+      it('should decode a valid P2WSH address', async () => {
+        const input = bitcoinAddresses.mainnet.p2wsh.valid
+        const result = await decode(input)
+
+        expect(result).toMatchObject({
+          valid: true,
+          network: 'mainnet',
+          destination: {
+            value: input,
+            type: 'bitcoin-address',
+            addressType: 'p2wsh',
+            protocol: 'on-chain'
+          }
+        })
+      })
+
       it('should decode a valid P2TR address', async () => {
         const input = bitcoinAddresses.mainnet.p2tr.valid
         const result = await decode(input)

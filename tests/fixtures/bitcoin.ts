@@ -19,7 +19,9 @@ export const bitcoinAddresses = {
         programLength: 'bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqv8de0q'
       }
     },
-    p2wsh: {},
+    p2wsh: {
+      valid: 'bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3'
+    },
     p2tr: {
       valid: 'bc1p00000000xxxhdqfw0zgkc0h00u9702naqf3k98kw554epmmkannqlvr5n0',
       uppercase:

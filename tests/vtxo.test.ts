@@ -257,8 +257,8 @@ describe('VTXO', () => {
     })
 
     it('rejects a point that does not match the exit chain', () => {
-      const lastByte = boardVtxo.slice(-8)
-      const tampered = `${boardVtxo.slice(0, -8)}01${lastByte.slice(2)}`
+      const vout = boardVtxo.slice(-8)
+      const tampered = `${boardVtxo.slice(0, -8)}01${vout.slice(2)}`
 
       expect(() => decodeVtxo(tampered)).toThrow(POINT_MISMATCH_PATTERN)
     })
