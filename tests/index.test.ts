@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { serve } from 'bun'
 import { SimplePool } from 'nostr-tools/pool'
 import { decode, wellKnown } from '../src'
 import { ArkAddresses } from './fixtures/ark'
@@ -1729,6 +1730,70 @@ describe('Bitcoin Decode', () => {
         return
       }
       expect(result.errorCode).toBe('TX_TIMEOUT')
+    })
+
+    it('returns TX_TIMEOUT when the response body stalls', async () => {
+      // A real server: the abort has to reach the body stream, not just fetch.
+      const server = serve({
+        port: 0,
+        fetch: () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"txid":'))
+              }
+            })
+          )
+      })
+
+      try {
+        const result = await decode(TXID, {
+          transaction: { fetch: true, endpoint: server.url.href, timeout: 50 }
+        })
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('TX_TIMEOUT')
+      } finally {
+        await server.stop(true)
+      }
+    })
+
+    for (const body of [null, {}, []]) {
+      it(`returns TX_FETCH_ERROR when the indexer answers ${JSON.stringify(body)}`, async () => {
+        mockFetchSequence([body])
+
+        const result = await decode(TXID, { transaction: { fetch: true } })
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('TX_FETCH_ERROR')
+      })
+    }
+
+    it('keeps the transaction when the miner lookup times out', async () => {
+      const abortError = new DOMException('aborted', 'AbortError')
+      mockFetchSequence([ESPLORA_TX_JSON]).mockImplementationOnce(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(abortError))
+          })
+      )
+
+      const result = await decode(TXID, {
+        transaction: { fetch: true, fetchMiner: true, timeout: 10 }
+      })
+
+      expect(result.valid).toBe(true)
+      if (!result.valid || result.kind !== 'transaction') {
+        return
+      }
+      expect(result.data?.fee).toBe(ESPLORA_TX_JSON.fee)
+      expect(result.data?.miner).toBeUndefined()
     })
   })
 

@@ -223,15 +223,30 @@ function resolveEndpoint(
   return MEMPOOL_ENDPOINTS[network]
 }
 
-async function fetchJson<T>(url: string, timeout: number): Promise<T> {
+async function fetchBody(url: string, timeout: number): Promise<string> {
   const controller = new AbortController()
+  // Cleared only once the body has arrived, so a stalled body times out too.
   const timer = setTimeout(() => controller.abort(), timeout)
 
-  let response: Response
   try {
-    response = await fetch(url, { signal: controller.signal })
+    const response = await fetch(url, { signal: controller.signal })
+
+    if (response.status === 404) {
+      throw new DecodeError('Transaction not found', 'TX_NOT_FOUND')
+    }
+    if (!response.ok) {
+      throw new DecodeError(
+        `Transaction fetch failed with status ${response.status}`,
+        'TX_FETCH_ERROR'
+      )
+    }
+
+    return await response.text()
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
+    if (error instanceof DecodeError) {
+      throw error
+    }
+    if (controller.signal.aborted) {
       throw new DecodeError(
         `Transaction request timed out after ${timeout}ms`,
         'TX_TIMEOUT'
@@ -246,20 +261,12 @@ async function fetchJson<T>(url: string, timeout: number): Promise<T> {
   } finally {
     clearTimeout(timer)
   }
+}
 
-  if (response.status === 404) {
-    throw new DecodeError('Transaction not found', 'TX_NOT_FOUND')
-  }
-
-  if (!response.ok) {
-    throw new DecodeError(
-      `Transaction fetch failed with status ${response.status}`,
-      'TX_FETCH_ERROR'
-    )
-  }
-
+async function fetchJson(url: string, timeout: number): Promise<unknown> {
+  const body = await fetchBody(url, timeout)
   try {
-    return (await response.json()) as T
+    return JSON.parse(body)
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Invalid JSON response'
@@ -270,28 +277,29 @@ async function fetchJson<T>(url: string, timeout: number): Promise<T> {
   }
 }
 
+function isEsploraTx(value: unknown): value is EsploraTx {
+  const tx = value as Partial<EsploraTx> | null
+  return Array.isArray(tx?.vin) && Array.isArray(tx.vout) && Boolean(tx.status)
+}
+
 async function fetchMinerPool(
   endpoint: string,
   blockHash: string,
   timeout: number
 ): Promise<TxMiner | undefined> {
-  let block: MempoolBlock
+  let block: MempoolBlock | null
   try {
-    block = await fetchJson<MempoolBlock>(
+    block = (await fetchJson(
       `${endpoint}/v1/block/${blockHash}`,
       timeout
-    )
-  } catch (error) {
-    if (
-      error instanceof DecodeError &&
-      (error.code === 'TX_NOT_FOUND' || error.code === 'TX_FETCH_ERROR')
-    ) {
-      return undefined
-    }
-    throw error
+    )) as MempoolBlock | null
+  } catch {
+    // The pool name is an extra: failing to get it must not lose the
+    // transaction that was already fetched.
+    return undefined
   }
 
-  const pool = block.extras?.pool
+  const pool = block?.extras?.pool
   if (!pool?.name) {
     return undefined
   }
@@ -306,7 +314,13 @@ async function fetchTransactionData(
   const timeout = opts.timeout ?? DEFAULT_TIMEOUT_MS
   const endpoint = resolveEndpoint(network, opts.endpoint)
 
-  const tx = await fetchJson<EsploraTx>(`${endpoint}/tx/${txid}`, timeout)
+  const tx = await fetchJson(`${endpoint}/tx/${txid}`, timeout)
+  if (!isEsploraTx(tx)) {
+    throw new DecodeError(
+      'Transaction fetch returned an unexpected response',
+      'TX_FETCH_ERROR'
+    )
+  }
 
   const inputs = tx.vin.map(mapVin)
   const outputs = tx.vout.map(mapVout)
