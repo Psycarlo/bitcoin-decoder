@@ -1780,6 +1780,79 @@ describe('Bitcoin Decode', () => {
       expect(result.data.fee).toBe(fixture.fee)
     })
 
+    it('should read the spent output from a non-witness UTXO', async () => {
+      const fixture = psbts.withNonWitnessUtxo
+      const result = await decode(fixture.valid)
+
+      expect(result.valid).toBe(true)
+      if (!result.valid || result.kind !== 'psbt') {
+        return
+      }
+      const [input] = result.data.inputs
+      expect(input.witnessUtxo).toBe(false)
+      expect(input.nonWitnessUtxo).toBe(true)
+      expect(input.address).toBe(fixture.address)
+      expect(input.addressType).toBe('p2wpkh')
+      expect(input.scriptPubKeyType).toBe('v0_p2wpkh')
+      expect(result.data.totalInput).toBe(fixture.totalInput)
+      expect(result.data.fee).toBe(fixture.fee)
+    })
+
+    it('should report both UTXO fields when both are present', async () => {
+      const fixture = psbts.withBothUtxos
+      const result = await decode(fixture.valid)
+
+      expect(result.valid).toBe(true)
+      if (!result.valid || result.kind !== 'psbt') {
+        return
+      }
+      const [input] = result.data.inputs
+      expect(input.witnessUtxo).toBe(true)
+      expect(input.nonWitnessUtxo).toBe(true)
+      expect(input.address).toBe(fixture.address)
+      expect(result.data.fee).toBe(fixture.fee)
+    })
+
+    it('should decode a BIP-370 v2 PSBT', async () => {
+      const fixture = psbts.v2
+      const result = await decode(fixture.valid)
+
+      expect(result.valid).toBe(true)
+      if (!result.valid || result.kind !== 'psbt') {
+        return
+      }
+      expect(result.data.version).toBe(2)
+      expect(result.data.inputs[0].txid).toBe(fixture.txid)
+      expect(result.data.outputCount).toBe(fixture.outputCount)
+      expect(result.data.fee).toBe(fixture.fee)
+    })
+
+    it('should decode a v2 silent payment output without a script', async () => {
+      const fixture = psbts.v2SilentPayment
+      const result = await decode(fixture.valid)
+
+      expect(result.valid).toBe(true)
+      if (!result.valid || result.kind !== 'psbt') {
+        return
+      }
+      expect(result.data.totalOutput).toBe(fixture.totalOutput)
+      expect(result.data.outputs[0].address).toBeUndefined()
+      expect(result.data.outputs[0].scriptPubKeyType).toBe('unknown')
+    })
+
+    for (const { field, psbt } of psbts.v2MissingField) {
+      it(`should reject a v2 PSBT missing its ${field}`, async () => {
+        const result = await decode(psbt)
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('INVALID_PSBT')
+        expect(result.errorMessage).toContain(field)
+      })
+    }
+
     it('should encode output addresses for the requested network', async () => {
       const result = await decode(psbts.creator.valid, {
         psbt: { network: 'testnet' }
