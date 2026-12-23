@@ -70,7 +70,7 @@ function readBigSize(data: Uint8Array, offset: number): [number, number] {
   if (first === 0xfe) {
     return [bigEndianToNumber(readBytes(data, offset + 1, 4)), offset + 5]
   }
-  throw new Error('BigSize value too large')
+  throw new DecodeError('BigSize value too large', 'INVALID_BOLT12')
 }
 
 function parseValue(type: number, value: Uint8Array): unknown {

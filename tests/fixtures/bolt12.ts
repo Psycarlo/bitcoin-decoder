@@ -15,6 +15,7 @@ export const bolt12Offers = {
     { name: 'truncated at type', offer: 'lno1pg' },
     { name: 'truncated in length', offer: 'lno1pt7s' },
     { name: 'truncated after length', offer: 'lno1pgpq' },
-    { name: 'truncated in description', offer: 'lno1pgpyz' }
+    { name: 'truncated in description', offer: 'lno1pgpyz' },
+    { name: 'length of 8 bytes', offer: 'lno1ptlsqqqqqqqqqqqpgy' }
   ]
 }
