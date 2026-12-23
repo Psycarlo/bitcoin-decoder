@@ -5,6 +5,28 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `BitcoinAddressType` has a new member, `'unknown'`, for addresses with witness versions 2–16. They were labelled `p2tr`, which is version 1 only.
+- Nostr profile fetch: a relay that never answers the connection attempt can now use up the whole `timeout` (5 seconds by default).
+
+### Fixed
+
+- VTXO: exit scripts of the v0 hash-locked policies and transition, `hark-forfeit` (v0 and v1), and `server-owned` now match bark's. A VTXO whose `point` does not match its exit chain, or that holds an invalid public key, is rejected with `INVALID_VTXO`.
+- PSBT v2: a PSBT without its required fields is rejected with `INVALID_PSBT` instead of decoding with made-up values.
+- PSBT: the address and script type of an input are now also read from its non-witness UTXO, and `nonWitnessUtxo` is `true` when both UTXO fields are present.
+- BOLT12: offers that are empty or end in the middle of a field are rejected with `INVALID_BOLT12`.
+- BOLT12: `lnbcrto1` offers are no longer read as BOLT11 invoices.
+- Lightning addresses: a second `@` is rejected with `INVALID_LNADDRESS`. The request for `user@good.com@evil.com` went to `evil.com`.
+- Lightning addresses: a response body that times out or breaks off is reported as `LNADDRESS_UNREACHABLE`, and a `null` body as `INVALID_LNADDRESS`.
+- Lightning addresses whose name starts like another format, such as `npub1…@npub.cash`, are detected, and the name no longer decides the `network` of a BIP-321 URI. It is read from the first payment method that states one.
+- Transaction lookup: `timeout` also covers the response body, a body that is not a transaction returns `TX_FETCH_ERROR`, and a failed miner lookup no longer discards the transaction.
+- Nostr profile fetch: an invalid relay URL no longer leaves `decode` pending forever. Invalid relay hints are skipped, and `error` is returned if every relay in `opts.nostr.relays` is invalid.
+- Nostr profile fetch: returns `timeout` instead of `not-found` when time runs out before a profile is found, never takes longer than `timeout`, and no longer leaves connections open.
+- `bcrt1` and `tb1` addresses with witness versions 2–16 have `network: 'testnet'` instead of `'unknown'`.
+
 ## [0.10.0] - 2026-12-04
 
 ### Changed

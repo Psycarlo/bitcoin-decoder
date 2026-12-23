@@ -99,12 +99,16 @@ async function decodeBip321(input: string): Promise<SuccessPayload> {
 
   const destination = first.destination
   const destinations = parsedDestinations.map((pd) => pd.destination)
+  // The first rail may be one that states no network, like a Lightning address.
+  const network = destinations
+    .map(({ value }) => getNetwork(value))
+    .find((candidate) => candidate !== undefined)
 
   return {
     input,
     destination,
     destinations,
-    network: getNetwork(destination.value) || 'unknown',
+    network: network ?? 'unknown',
     metadata: first.metadata
   }
 }
@@ -132,12 +136,17 @@ async function decodeInput(input: string): Promise<SuccessPayload> {
     return decodeBolt11(input, input.slice(LIGHTNING_PREFIX.length))
   }
 
-  if (BOLT11_PREFIXES.some((prefix) => lowerInput.startsWith(prefix))) {
-    return decodeBolt11(input, input)
+  if (input.includes('@')) {
+    return await decodeLightningAddress(input)
   }
 
+  // Before BOLT11, whose `lnbcrt` prefix also matches `lnbcrto1` offers.
   if (BOLT12_PREFIXES.some((prefix) => lowerInput.startsWith(prefix))) {
     return decodeBolt12(input, input)
+  }
+
+  if (BOLT11_PREFIXES.some((prefix) => lowerInput.startsWith(prefix))) {
+    return decodeBolt11(input, input)
   }
 
   if (lowerInput.startsWith(LNURL_PREFIX)) {
@@ -146,10 +155,6 @@ async function decodeInput(input: string): Promise<SuccessPayload> {
 
   if (ARK_PREFIXES.some((prefix) => lowerInput.startsWith(prefix))) {
     return decodeArk(input)
-  }
-
-  if (input.includes('@')) {
-    return await decodeLightningAddress(input)
   }
 
   if (
@@ -203,12 +208,10 @@ async function enrichWithProfile(
   }
 
   if (entity.type === 'nprofile') {
-    const relays = Array.from(
-      new Set([...(nostrOpts.relays ?? []), ...entity.data.relays])
-    )
     const profile = await fetchProfile({
       pubkey: entity.data.pubkey,
-      relays: relays.length > 0 ? relays : undefined,
+      relays: nostrOpts.relays,
+      relayHints: entity.data.relays,
       timeout: nostrOpts.timeout,
       verify: nostrOpts.verify
     })
@@ -226,9 +229,10 @@ async function enrichWithProfile(
  * The format is auto-detected from the input. This function never throws —
  * failures are returned as `{ valid: false, errorCode, errorMessage }`.
  *
- * Network lookups are opt-in: Nostr profile fetch (`opts.nostr.fetchProfile`)
- * and transaction lookup (`opts.transaction.fetch`). Everything else decodes
- * fully offline.
+ * Lightning addresses (also inside BIP-321 URIs) and bare LNURL strings are
+ * checked with a request to the host that they name. Two other lookups are
+ * opt-in: Nostr profile fetch (`opts.nostr.fetchProfile`) and transaction
+ * lookup (`opts.transaction.fetch`). Everything else decodes fully offline.
  *
  * @param input - The raw string to decode.
  * @param opts - Optional Nostr / transaction / PSBT decode options.
@@ -257,6 +261,11 @@ async function decode(
   opts: DecodeOptions = {}
 ): Promise<DecodedData> {
   try {
+    // Only payment inputs contain `@`. The name of a Lightning address can look
+    // like a Nostr entity or an extended key, as in `npub1…@npub.cash`.
+    if (input.includes('@')) {
+      return { valid: true, kind: 'payment', ...(await decodeInput(input)) }
+    }
     const lowerInput = input.toLowerCase()
     if (isNostrInput(lowerInput)) {
       const entity = await enrichWithProfile(nostr(input), opts)

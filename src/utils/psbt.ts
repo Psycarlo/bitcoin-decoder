@@ -32,6 +32,9 @@ const PSBT_IN_OUTPUT_INDEX = 0x0f
 // Output key types
 const PSBT_OUT_AMOUNT = 0x03
 const PSBT_OUT_SCRIPT = 0x04
+const PSBT_OUT_SP_V0_INFO = 0x09
+
+const TXID_LENGTH = 32
 
 class Reader {
   private offset = 0
@@ -120,12 +123,20 @@ function find(
   return records.find((r) => r.keyType === keyType)?.value
 }
 
+function findRequired(
+  records: KeyValueRecord[],
+  keyType: number,
+  name: string
+): Uint8Array {
+  const value = find(records, keyType)
+  if (!value) {
+    throw new DecodeError(`PSBT v2 missing ${name}`, 'INVALID_PSBT')
+  }
+  return value
+}
+
 function readUint32LE(bytes: Uint8Array): number {
-  return new DataView(
-    bytes.buffer,
-    bytes.byteOffset,
-    bytes.byteLength
-  ).getUint32(0, true)
+  return new Reader(bytes).uint32()
 }
 
 function toBytes(input: string): Uint8Array {
@@ -148,11 +159,24 @@ function checkMagic(reader: Reader): void {
   }
 }
 
+type RawOutput = { value: number; script: Uint8Array }
+
 type UnsignedTx = {
   version: number
   locktime: number
   inputs: { txid: string; vout: number }[]
-  outputs: { value: number; script: Uint8Array }[]
+  outputs: RawOutput[]
+}
+
+/** Transaction ids are serialized in reverse of their display order. */
+function readTxid(reader: Reader): string {
+  return hex.encode(reader.slice(TXID_LENGTH).reverse())
+}
+
+function readOutput(reader: Reader): RawOutput {
+  const value = reader.uint64()
+  const script = reader.slice(reader.varint())
+  return { value, script }
 }
 
 /** Parse a legacy (non-witness) serialized transaction. */
@@ -162,7 +186,7 @@ function parseUnsignedTx(bytes: Uint8Array): UnsignedTx {
   const inputCount = reader.varint()
   const inputs: UnsignedTx['inputs'] = []
   for (let i = 0; i < inputCount; i += 1) {
-    const txid = hex.encode(reader.slice(32).reverse())
+    const txid = readTxid(reader)
     const vout = reader.uint32()
     const scriptLen = reader.varint()
     reader.slice(scriptLen)
@@ -172,17 +196,14 @@ function parseUnsignedTx(bytes: Uint8Array): UnsignedTx {
   const outputCount = reader.varint()
   const outputs: UnsignedTx['outputs'] = []
   for (let i = 0; i < outputCount; i += 1) {
-    const value = reader.uint64()
-    const scriptLen = reader.varint()
-    const script = reader.slice(scriptLen)
-    outputs.push({ value, script })
+    outputs.push(readOutput(reader))
   }
   const locktime = reader.uint32()
   return { version, locktime, inputs, outputs }
 }
 
-/** Parse the value of a specific output from a full (maybe segwit) tx. */
-function outputValueAt(txBytes: Uint8Array, vout: number): number | undefined {
+/** Parse a specific output from a full (maybe segwit) tx. */
+function outputAt(txBytes: Uint8Array, vout: number): RawOutput | undefined {
   const reader = new Reader(txBytes)
   reader.uint32() // version
   let inputCount = reader.varint()
@@ -199,11 +220,9 @@ function outputValueAt(txBytes: Uint8Array, vout: number): number | undefined {
   }
   const outputCount = reader.varint()
   for (let i = 0; i < outputCount; i += 1) {
-    const value = reader.uint64()
-    const scriptLen = reader.varint()
-    reader.slice(scriptLen)
+    const output = readOutput(reader)
     if (i === vout) {
-      return value
+      return output
     }
   }
   return undefined
@@ -223,43 +242,41 @@ function buildOutput(
   }
 }
 
+/** The output an input spends, from whichever UTXO field is present. */
+function findSpentOutput(
+  witnessUtxo: Uint8Array | undefined,
+  nonWitnessUtxo: Uint8Array | undefined,
+  vout: number
+): RawOutput | undefined {
+  if (witnessUtxo) {
+    return readOutput(new Reader(witnessUtxo))
+  }
+  return nonWitnessUtxo ? outputAt(nonWitnessUtxo, vout) : undefined
+}
+
 function buildInput(
   records: KeyValueRecord[],
   txid: string,
   vout: number,
   network: TransactionNetwork
 ): PsbtInput {
+  const witnessUtxo = find(records, PSBT_IN_WITNESS_UTXO)
+  const nonWitnessUtxo = find(records, PSBT_IN_NON_WITNESS_UTXO)
+  const spent = findSpentOutput(witnessUtxo, nonWitnessUtxo, vout)
+
   const input: PsbtInput = {
     txid,
     vout,
     partialSigs: records.filter((r) => r.keyType === PSBT_IN_PARTIAL_SIG)
       .length,
-    witnessUtxo: false,
-    nonWitnessUtxo: false
+    witnessUtxo: witnessUtxo !== undefined,
+    nonWitnessUtxo: nonWitnessUtxo !== undefined,
+    ...(spent && buildOutput(spent.value, spent.script, network))
   }
 
   const sighash = find(records, PSBT_IN_SIGHASH_TYPE)
   if (sighash && sighash.length >= 4) {
     input.sighashType = readUint32LE(sighash)
-  }
-
-  const witnessUtxo = find(records, PSBT_IN_WITNESS_UTXO)
-  if (witnessUtxo) {
-    input.witnessUtxo = true
-    const reader = new Reader(witnessUtxo)
-    input.value = reader.uint64()
-    const script = reader.slice(reader.varint())
-    const decoded = decodeScriptPubKey(script, network)
-    input.address = decoded.address
-    input.addressType = decoded.addressType
-    input.scriptPubKeyType = decoded.scriptPubKeyType
-    return input
-  }
-
-  const nonWitnessUtxo = find(records, PSBT_IN_NON_WITNESS_UTXO)
-  if (nonWitnessUtxo) {
-    input.nonWitnessUtxo = true
-    input.value = outputValueAt(nonWitnessUtxo, vout)
   }
 
   return input
@@ -294,41 +311,75 @@ function decodeV0(
   return assemble(0, tx.version, tx.locktime, inputs, outputs)
 }
 
+function findOutputScript(records: KeyValueRecord[]): Uint8Array {
+  // BIP-375: the script of a silent payment output is not known until every
+  // input has contributed its share, so the field may still be missing.
+  if (find(records, PSBT_OUT_SP_V0_INFO)) {
+    return find(records, PSBT_OUT_SCRIPT) ?? new Uint8Array()
+  }
+  return findRequired(records, PSBT_OUT_SCRIPT, 'output script')
+}
+
 function decodeV2(
   global: KeyValueRecord[],
   reader: Reader,
   network: TransactionNetwork
 ): PsbtData {
-  const txVersion = find(global, PSBT_GLOBAL_TX_VERSION)
-  const inputCountRaw = find(global, PSBT_GLOBAL_INPUT_COUNT)
-  const outputCountRaw = find(global, PSBT_GLOBAL_OUTPUT_COUNT)
+  const txVersion = findRequired(
+    global,
+    PSBT_GLOBAL_TX_VERSION,
+    'transaction version'
+  )
+  const inputCountRaw = findRequired(
+    global,
+    PSBT_GLOBAL_INPUT_COUNT,
+    'input count'
+  )
+  const outputCountRaw = findRequired(
+    global,
+    PSBT_GLOBAL_OUTPUT_COUNT,
+    'output count'
+  )
   const locktimeRaw = find(global, PSBT_GLOBAL_FALLBACK_LOCKTIME)
 
-  const inputCount = inputCountRaw ? new Reader(inputCountRaw).varint() : 0
-  const outputCount = outputCountRaw ? new Reader(outputCountRaw).varint() : 0
+  const inputCount = new Reader(inputCountRaw).varint()
+  const outputCount = new Reader(outputCountRaw).varint()
 
   const inputs: PsbtInput[] = []
   for (let i = 0; i < inputCount; i += 1) {
     const records = readMap(reader)
-    const txidBytes = find(records, PSBT_IN_PREVIOUS_TXID)
-    const voutBytes = find(records, PSBT_IN_OUTPUT_INDEX)
-    const txid = txidBytes ? hex.encode(txidBytes.slice().reverse()) : ''
-    const vout = voutBytes ? readUint32LE(voutBytes) : 0
-    inputs.push(buildInput(records, txid, vout, network))
+    const txid = findRequired(
+      records,
+      PSBT_IN_PREVIOUS_TXID,
+      'previous transaction id'
+    )
+    const vout = findRequired(records, PSBT_IN_OUTPUT_INDEX, 'output index')
+    inputs.push(
+      buildInput(
+        records,
+        readTxid(new Reader(txid)),
+        readUint32LE(vout),
+        network
+      )
+    )
   }
 
   const outputs: PsbtOutput[] = []
   for (let i = 0; i < outputCount; i += 1) {
     const records = readMap(reader)
-    const amount = find(records, PSBT_OUT_AMOUNT)
-    const script = find(records, PSBT_OUT_SCRIPT)
-    const value = amount ? new Reader(amount).uint64() : 0
-    outputs.push(buildOutput(value, script ?? new Uint8Array(), network))
+    const amount = findRequired(records, PSBT_OUT_AMOUNT, 'output amount')
+    outputs.push(
+      buildOutput(
+        new Reader(amount).uint64(),
+        findOutputScript(records),
+        network
+      )
+    )
   }
 
   return assemble(
     2,
-    txVersion ? readUint32LE(txVersion) : 0,
+    readUint32LE(txVersion),
     locktimeRaw ? readUint32LE(locktimeRaw) : 0,
     inputs,
     outputs

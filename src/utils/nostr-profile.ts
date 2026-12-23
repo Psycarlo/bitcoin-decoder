@@ -1,15 +1,21 @@
 import { SimplePool } from 'nostr-tools/pool'
 import type { Event } from 'nostr-tools/pure'
 import { verifyEvent } from 'nostr-tools/pure'
+import { normalizeURL } from 'nostr-tools/utils'
 import { DEFAULT_NOSTR_RELAYS } from '../constants/nostr-relays'
 import type { NostrProfile, ProfileFetchResult } from '../types'
 
 const DEFAULT_TIMEOUT_MS = 5000
+/** The longest delay that `setTimeout` accepts. It fires a longer one at once. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1
 const PROFILE_KIND = 0
 
 type FetchProfileParams = {
   pubkey: string
+  /** Relays chosen by the caller. */
   relays?: string[]
+  /** Relays suggested by the entity itself, which anyone can write. */
+  relayHints?: string[]
   timeout?: number
   verify?: boolean
 }
@@ -66,35 +72,67 @@ function dedupe(values: string[]): string[] {
   return Array.from(new Set(values))
 }
 
+/** Given a URL that it cannot parse, `SimplePool` throws where the error cannot
+ *  be caught, and its query never settles. */
+function isRelayUrl(url: string): boolean {
+  try {
+    normalizeURL(url)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** `SimplePool` waits forever when it is given a limit of 0 or `NaN`. */
+function normalizeTimeout(timeout: number): number {
+  return timeout > 0 ? Math.min(timeout, MAX_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS
+}
+
 async function fetchProfile({
   pubkey,
-  relays,
+  relays = [],
+  relayHints = [],
   timeout = DEFAULT_TIMEOUT_MS,
   verify = true
 }: FetchProfileParams): Promise<ProfileFetchResult> {
+  const requested = [...relays, ...relayHints.filter(isRelayUrl)]
   const relayList = dedupe(
-    relays && relays.length > 0 ? relays : DEFAULT_NOSTR_RELAYS
-  )
+    requested.length > 0 ? requested : DEFAULT_NOSTR_RELAYS
+  ).filter(isRelayUrl)
+  if (relayList.length === 0) {
+    return { status: 'error', message: 'No valid relay URL' }
+  }
+
+  const maxWait = normalizeTimeout(timeout)
   const pool = new SimplePool()
+  // The pool applies its limits to connecting and to querying separately, does
+  // not report when one is reached, and leaves a socket that is still connecting
+  // open. Closing the pool ends the query with the events received so far.
+  pool.maxWaitForConnection = maxWait
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    pool.close(relayList)
+  }, maxWait)
 
   let events: Event[]
   try {
     events = await pool.querySync(
       relayList,
       { kinds: [PROFILE_KIND], authors: [pubkey], limit: 1 },
-      { maxWait: timeout }
+      { maxWait }
     )
   } catch (error) {
-    pool.close(relayList)
     const message =
       error instanceof Error ? error.message : 'Unknown relay error'
     return { status: 'error', message }
   } finally {
+    clearTimeout(timer)
     pool.close(relayList)
   }
 
   if (events.length === 0) {
-    return { status: 'not-found' }
+    return { status: timedOut ? 'timeout' : 'not-found' }
   }
 
   const newest = pickNewest(events)

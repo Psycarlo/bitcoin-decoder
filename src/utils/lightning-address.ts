@@ -17,7 +17,9 @@ function parse(input: string): ParsedLNAddress {
   const username = input.slice(0, atIndex)
   const domain = input.slice(atIndex + 1)
 
-  if (!domain.includes('.')) {
+  // A second `@` would make the request go to a host other than the one shown:
+  // in `user@good.com@evil.com`, `good.com` is only URL userinfo for `evil.com`.
+  if (!domain.includes('.') || domain.includes('@')) {
     throw new DecodeError(
       'Invalid lightning address format',
       'INVALID_LNADDRESS'
@@ -37,13 +39,13 @@ function endpoint(parsed: ParsedLNAddress): string {
 // No request headers: a `Content-Type` on a bodyless GET makes the request
 // non-simple, and the CORS preflight it triggers is rejected by hosts that
 // only implement GET on the well-known path.
-async function fetchWellKnown(url: string): Promise<WellKnown | null> {
-  let response: Response
+async function fetchBody(url: string): Promise<string> {
   try {
-    response = await fetch(url, {
+    const response = await fetch(url, {
       method: 'GET',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
     })
+    return await response.text()
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') {
       throw new DecodeError(
@@ -58,15 +60,20 @@ async function fetchWellKnown(url: string): Promise<WellKnown | null> {
       'LNADDRESS_UNREACHABLE'
     )
   }
+}
 
-  let json: Record<string, unknown>
+async function fetchWellKnown(url: string): Promise<WellKnown | null> {
+  const body = await fetchBody(url)
+
+  let json: Record<string, unknown> | null
   try {
-    json = (await response.json()) as Record<string, unknown>
+    json = JSON.parse(body)
   } catch {
     return null
   }
 
-  const { callback, minSendable, maxSendable, commentAllowed, metadata } = json
+  const { callback, minSendable, maxSendable, commentAllowed, metadata } =
+    json ?? {}
 
   if (!(callback && minSendable && maxSendable)) {
     return null

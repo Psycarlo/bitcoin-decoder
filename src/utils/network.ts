@@ -1,15 +1,8 @@
 import type { Network } from '../types'
+import { isLightningAddress } from './normalize'
 
 const MAINNET_ADDRESS_PREFIXES = ['bc1p', 'bc1q', 'bc1', '1', '3']
-const TESTNET_ADDRESS_PREFIXES = [
-  'bcrt1q',
-  'bcrt1p',
-  'tb1q',
-  'tb1p',
-  'm',
-  'n',
-  '2'
-]
+const TESTNET_ADDRESS_PREFIXES = ['bcrt1', 'tb1', 'm', 'n', '2']
 
 const MAINNET_BOLT11_PREFIXES = ['lnbc']
 const TESTNET_BOLT11_PREFIXES = ['lnbcrt', 'lntbs', 'lntb']
@@ -25,6 +18,11 @@ function startsWithAny(input: string, prefixes: string[]): boolean {
 }
 
 function getNetwork(input: string): Network | undefined {
+  // The first letters of a name are not a network prefix.
+  if (isLightningAddress(input)) {
+    return undefined
+  }
+
   const lowerInput = input.toLowerCase()
 
   if (startsWithAny(lowerInput, TESTNET_ADDRESS_PREFIXES)) {

@@ -1,7 +1,10 @@
 // @ts-nocheck
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { serve } from 'bun'
+import { nprofileEncode } from 'nostr-tools/nip19'
 import { SimplePool } from 'nostr-tools/pool'
 import { decode, wellKnown } from '../src'
+import { DEFAULT_NOSTR_RELAYS } from '../src/constants/nostr-relays'
 import { ArkAddresses } from './fixtures/ark'
 import { bip321URIs } from './fixtures/bip-321'
 import { bitcoinAddresses } from './fixtures/bitcoin'
@@ -60,6 +63,17 @@ describe('Bitcoin Decode', () => {
   })
 
   describe('Bolt12', () => {
+    it('should decode a regtest bolt12 offer', async () => {
+      const input = bolt12Offers.mainnet.valid.replace('lno1', 'lnbcrto1')
+      const result = await decode(input)
+
+      expect(result).toMatchObject({
+        valid: true,
+        network: 'testnet',
+        destination: { type: 'bolt12', value: input }
+      })
+    })
+
     it('should decode a mainnet bolt12 offer', async () => {
       const input = bolt12Offers.mainnet.valid
       const result = await decode(input)
@@ -77,6 +91,18 @@ describe('Bitcoin Decode', () => {
         bolt12Offers.mainnet.metadata.description
       )
     })
+
+    for (const { name, offer } of bolt12Offers.malformed) {
+      it(`should reject a malformed offer: ${name}`, async () => {
+        const result = await decode(offer)
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('INVALID_BOLT12')
+      })
+    }
   })
 
   describe('Lightning addresses', () => {
@@ -249,6 +275,110 @@ describe('Bitcoin Decode', () => {
 
         const result = await decode('user@example.com')
 
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
+      it('should report a timeout while reading the body as LNADDRESS_UNREACHABLE', async () => {
+        const body = new ReadableStream({
+          start(controller) {
+            controller.error(new DOMException('timed out', 'TimeoutError'))
+          }
+        })
+        spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body))
+
+        const result = await decode('user@example.com')
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('LNADDRESS_UNREACHABLE')
+        expect(result.errorMessage).toContain('timed out after')
+      })
+
+      it('should report a JSON null body as INVALID_LNADDRESS', async () => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(null))
+
+        const result = await decode('user@example.com')
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
+      it('should report a non-JSON body as INVALID_LNADDRESS', async () => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(
+          new Response('<html></html>')
+        )
+
+        const result = await decode('user@example.com')
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
+      it.each([
+        'npub1alice@example.com',
+        'lnbc@example.com',
+        'lno1@example.com',
+        'lnurl@example.com',
+        'ark1@example.com'
+      ])('should decode %s although its name starts like another format', async (input) => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(payRequest))
+
+        const result = await decode(input)
+
+        expect(result).toMatchObject({
+          valid: true,
+          kind: 'payment',
+          network: 'unknown',
+          destination: { type: 'lnaddress', value: input }
+        })
+      })
+
+      it('should not read a network from the name in a BIP-321 URI', async () => {
+        spyOn(globalThis, 'fetch').mockImplementation(async () =>
+          Response.json(payRequest)
+        )
+
+        for (const name of ['mike', 'nora', '1bob', 'arkansas']) {
+          const result = await decode(`bitcoin:?lightning=${name}@example.com`)
+          expect(result).toMatchObject({ valid: true, network: 'unknown' })
+        }
+      })
+
+      it('should read the network of a BIP-321 URI from a rail that states it', async () => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(payRequest))
+        const onchain = bitcoinAddresses.testnet.p2pkh.valid
+
+        const result = await decode(
+          `bitcoin:${onchain}?lightning=user@example.com`
+        )
+
+        expect(result).toMatchObject({
+          valid: true,
+          destination: { type: 'lnaddress' },
+          network: 'testnet'
+        })
+      })
+
+      it('should reject a second @ without contacting any host', async () => {
+        const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+          Response.json(payRequest)
+        )
+
+        const result = await decode('user@good.com@evil.com')
+
+        expect(fetchSpy).not.toHaveBeenCalled()
         expect(result.valid).toBe(false)
         if (result.valid) {
           return
@@ -471,6 +601,22 @@ describe('Bitcoin Decode', () => {
   })
 
   describe('Bitcoin addresses', () => {
+    it.each([
+      [bitcoinAddresses.mainnet.futureWitness.v2, 'mainnet'],
+      [bitcoinAddresses.mainnet.futureWitness.v15, 'mainnet'],
+      [bitcoinAddresses.mainnet.futureWitness.v16, 'mainnet'],
+      [bitcoinAddresses.testnet.futureWitness.v2, 'testnet'],
+      [bitcoinAddresses.regtest.futureWitness.v2, 'testnet']
+    ])('should not label the future witness address %s as P2TR', async (input, network) => {
+      const result = await decode(input)
+
+      expect(result).toMatchObject({
+        valid: true,
+        network,
+        destination: { type: 'bitcoin-address', addressType: 'unknown' }
+      })
+    })
+
     describe('Mainnet', () => {
       it('should decode a valid P2PKH address', async () => {
         const input = bitcoinAddresses.mainnet.p2pkh.valid
@@ -531,7 +677,7 @@ describe('Bitcoin Decode', () => {
       })
 
       it('should normalize uppercase witness address', async () => {
-        const input = bitcoinAddresses.mainnet.p2wsh.uppercase
+        const input = bitcoinAddresses.mainnet.futureWitness.v15Uppercase
         const result = await decode(input)
 
         expect(result.valid).toBe(true)
@@ -540,8 +686,24 @@ describe('Bitcoin Decode', () => {
         }
         expect(result.input).toBe(input)
         expect(result.destination.value).toBe(input.toLowerCase())
-        expect(result.destination.addressType).toBe('p2tr')
+        expect(result.destination.addressType).toBe('unknown')
         expect(result.network).toBe('mainnet')
+      })
+
+      it('should decode a valid P2WSH address', async () => {
+        const input = bitcoinAddresses.mainnet.p2wsh.valid
+        const result = await decode(input)
+
+        expect(result).toMatchObject({
+          valid: true,
+          network: 'mainnet',
+          destination: {
+            value: input,
+            type: 'bitcoin-address',
+            addressType: 'p2wsh',
+            protocol: 'on-chain'
+          }
+        })
       })
 
       it('should decode a valid P2TR address', async () => {
@@ -1367,6 +1529,94 @@ describe('Bitcoin Decode', () => {
         expect(profile.data.name).toBe('newest-alice')
       }
     })
+
+    it.each([
+      { hints: ['wss://'], expected: DEFAULT_NOSTR_RELAYS },
+      {
+        hints: ['wss://bad host', 'wss://relay.example.com'],
+        expected: ['wss://relay.example.com']
+      }
+    ])('ignores the invalid relay hints of an nprofile: $hints', async ({
+      hints,
+      expected
+    }) => {
+      querySpy.mockResolvedValue([nostrProfileFixtures.validEvent])
+
+      const nprofile = nprofileEncode({
+        pubkey: nostrProfileFixtures.pubkey,
+        relays: hints
+      })
+      const result = await decode(nprofile, { nostr: { fetchProfile: true } })
+
+      expect(result).toMatchObject({
+        valid: true,
+        entity: { data: { relays: hints, profile: { status: 'ok' } } }
+      })
+      expect(querySpy.mock.calls[0]?.[0]).toEqual(expected)
+    })
+
+    it.each([
+      [0, 5000],
+      [-1, 5000],
+      [Number.NaN, 5000],
+      [Number.POSITIVE_INFINITY, 2 ** 31 - 1]
+    ])('turns a timeout of %p into %p ms', async (timeout, maxWait) => {
+      querySpy.mockResolvedValue([])
+
+      const result = await decode(nostrProfileFixtures.npub, {
+        nostr: { fetchProfile: true, timeout }
+      })
+
+      expect(result).toMatchObject({
+        valid: true,
+        entity: { data: { profile: { status: 'not-found' } } }
+      })
+      expect(querySpy.mock.calls[0]?.[2]).toEqual({ maxWait })
+    })
+
+    it('returns error when every relay of the caller is invalid', async () => {
+      const result = await decode(nostrProfileFixtures.npub, {
+        nostr: { fetchProfile: true, relays: ['wss://', 'not a url'] }
+      })
+
+      expect(result).toMatchObject({
+        valid: true,
+        entity: {
+          data: { profile: { status: 'error', message: 'No valid relay URL' } }
+        }
+      })
+      expect(querySpy).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Nostr profile fetch (local relay)', () => {
+    it('returns timeout when a relay connects and never answers', async () => {
+      const closed = Promise.withResolvers<void>()
+      const server = serve({
+        port: 0,
+        fetch: (request, self) =>
+          self.upgrade(request) ? undefined : new Response(null),
+        websocket: { message: () => undefined, close: () => closed.resolve() }
+      })
+
+      try {
+        const result = await decode(nostrProfileFixtures.npub, {
+          nostr: {
+            fetchProfile: true,
+            relays: [`ws://localhost:${server.port}`],
+            timeout: 500
+          }
+        })
+
+        expect(result).toMatchObject({
+          valid: true,
+          entity: { data: { profile: { status: 'timeout' } } }
+        })
+        await closed.promise
+      } finally {
+        await server.stop(true)
+      }
+    })
   })
 
   describe('Transaction', () => {
@@ -1659,6 +1909,70 @@ describe('Bitcoin Decode', () => {
       }
       expect(result.errorCode).toBe('TX_TIMEOUT')
     })
+
+    it('returns TX_TIMEOUT when the response body stalls', async () => {
+      // A real server: the abort has to reach the body stream, not just fetch.
+      const server = serve({
+        port: 0,
+        fetch: () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"txid":'))
+              }
+            })
+          )
+      })
+
+      try {
+        const result = await decode(TXID, {
+          transaction: { fetch: true, endpoint: server.url.href, timeout: 50 }
+        })
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('TX_TIMEOUT')
+      } finally {
+        await server.stop(true)
+      }
+    })
+
+    for (const body of [null, {}, []]) {
+      it(`returns TX_FETCH_ERROR when the indexer answers ${JSON.stringify(body)}`, async () => {
+        mockFetchSequence([body])
+
+        const result = await decode(TXID, { transaction: { fetch: true } })
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('TX_FETCH_ERROR')
+      })
+    }
+
+    it('keeps the transaction when the miner lookup times out', async () => {
+      const abortError = new DOMException('aborted', 'AbortError')
+      mockFetchSequence([ESPLORA_TX_JSON]).mockImplementationOnce(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(abortError))
+          })
+      )
+
+      const result = await decode(TXID, {
+        transaction: { fetch: true, fetchMiner: true, timeout: 10 }
+      })
+
+      expect(result.valid).toBe(true)
+      if (!result.valid || result.kind !== 'transaction') {
+        return
+      }
+      expect(result.data?.fee).toBe(ESPLORA_TX_JSON.fee)
+      expect(result.data?.miner).toBeUndefined()
+    })
   })
 
   describe('Extended keys', () => {
@@ -1779,6 +2093,79 @@ describe('Bitcoin Decode', () => {
       expect(result.data.totalOutput).toBe(fixture.totalOutput)
       expect(result.data.fee).toBe(fixture.fee)
     })
+
+    it('should read the spent output from a non-witness UTXO', async () => {
+      const fixture = psbts.withNonWitnessUtxo
+      const result = await decode(fixture.valid)
+
+      expect(result.valid).toBe(true)
+      if (!result.valid || result.kind !== 'psbt') {
+        return
+      }
+      const [input] = result.data.inputs
+      expect(input.witnessUtxo).toBe(false)
+      expect(input.nonWitnessUtxo).toBe(true)
+      expect(input.address).toBe(fixture.address)
+      expect(input.addressType).toBe('p2wpkh')
+      expect(input.scriptPubKeyType).toBe('v0_p2wpkh')
+      expect(result.data.totalInput).toBe(fixture.totalInput)
+      expect(result.data.fee).toBe(fixture.fee)
+    })
+
+    it('should report both UTXO fields when both are present', async () => {
+      const fixture = psbts.withBothUtxos
+      const result = await decode(fixture.valid)
+
+      expect(result.valid).toBe(true)
+      if (!result.valid || result.kind !== 'psbt') {
+        return
+      }
+      const [input] = result.data.inputs
+      expect(input.witnessUtxo).toBe(true)
+      expect(input.nonWitnessUtxo).toBe(true)
+      expect(input.address).toBe(fixture.address)
+      expect(result.data.fee).toBe(fixture.fee)
+    })
+
+    it('should decode a BIP-370 v2 PSBT', async () => {
+      const fixture = psbts.v2
+      const result = await decode(fixture.valid)
+
+      expect(result.valid).toBe(true)
+      if (!result.valid || result.kind !== 'psbt') {
+        return
+      }
+      expect(result.data.version).toBe(2)
+      expect(result.data.inputs[0].txid).toBe(fixture.txid)
+      expect(result.data.outputCount).toBe(fixture.outputCount)
+      expect(result.data.fee).toBe(fixture.fee)
+    })
+
+    it('should decode a v2 silent payment output without a script', async () => {
+      const fixture = psbts.v2SilentPayment
+      const result = await decode(fixture.valid)
+
+      expect(result.valid).toBe(true)
+      if (!result.valid || result.kind !== 'psbt') {
+        return
+      }
+      expect(result.data.totalOutput).toBe(fixture.totalOutput)
+      expect(result.data.outputs[0].address).toBeUndefined()
+      expect(result.data.outputs[0].scriptPubKeyType).toBe('unknown')
+    })
+
+    for (const { field, psbt } of psbts.v2MissingField) {
+      it(`should reject a v2 PSBT missing its ${field}`, async () => {
+        const result = await decode(psbt)
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('INVALID_PSBT')
+        expect(result.errorMessage).toContain(field)
+      })
+    }
 
     it('should encode output addresses for the requested network', async () => {
       const result = await decode(psbts.creator.valid, {
