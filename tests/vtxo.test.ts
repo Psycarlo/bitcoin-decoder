@@ -5,6 +5,8 @@ import {
   arkoorHtlcOutVtxo,
   boardVtxo,
   round2Vtxo,
+  vtxoPolicyVectors,
+  vtxoTransitionVectors,
   vtxoVectors
 } from './fixtures/vtxo'
 
@@ -21,6 +23,8 @@ const ENDED_EARLY_PATTERN = /ended early/
 const ODD_LENGTH_PATTERN = /odd number of hex digits/
 const NOT_HEX_PATTERN = /not valid hex/
 const EMPTY_PATTERN = /empty/
+const POINT_MISMATCH_PATTERN = /point does not match/
+const INVALID_PUBKEY_PATTERN = /invalid public key/
 
 describe('VTXO', () => {
   describe('exit chain reconstruction', () => {
@@ -36,6 +40,27 @@ describe('VTXO', () => {
         const final = data.exitChain.at(-1)
 
         expect(final).toBeDefined()
+        expect(`${final?.txid}:${final?.vout}`).toBe(data.vtxoId)
+      })
+    }
+
+    for (const vector of vtxoPolicyVectors) {
+      it(`derives the encoded point for a ${vector.kind} policy`, () => {
+        const data = decodeVtxo(vector.hex)
+        const final = data.exitChain.at(-1)
+
+        expect(data.policy.kind).toBe(vector.kind)
+        expect(`${final?.txid}:${final?.vout}`).toBe(data.vtxoId)
+      })
+    }
+
+    for (const vector of vtxoTransitionVectors) {
+      it(`derives the encoded point for a ${vector.kind} transition`, () => {
+        const data = decodeVtxo(vector.hex)
+        const kinds = data.genesis.map((item) => item.transition.kind)
+        const final = data.exitChain.at(-1)
+
+        expect(kinds).toContain(vector.kind)
         expect(`${final?.txid}:${final?.vout}`).toBe(data.vtxoId)
       })
     }
@@ -222,6 +247,34 @@ describe('VTXO', () => {
       expect(() => decodeVtxo(truncateBytes(boardVtxo, 8))).toThrow(
         ENDED_EARLY_PATTERN
       )
+    })
+
+    it('rejects an amount that does not lead to the encoded point', () => {
+      // The amount is the u64 right after the u16 version: 10 000 -> 20 000.
+      const tampered = `0200204e${boardVtxo.slice(8)}`
+
+      expect(() => decodeVtxo(tampered)).toThrow(POINT_MISMATCH_PATTERN)
+    })
+
+    it('rejects a point that does not match the exit chain', () => {
+      const lastByte = boardVtxo.slice(-8)
+      const tampered = `${boardVtxo.slice(0, -8)}01${lastByte.slice(2)}`
+
+      expect(() => decodeVtxo(tampered)).toThrow(POINT_MISMATCH_PATTERN)
+    })
+
+    it('rejects an expiry policy whose key is not on the curve', () => {
+      const expiry = vtxoPolicyVectors.find((v) => v.kind === 'expiry')
+      const data = decodeVtxo(expiry?.hex ?? '')
+      if (data.policy.kind !== 'expiry') {
+        expect.unreachable('expected an expiry policy')
+        return
+      }
+      // x = 5 has no point on secp256k1.
+      const offCurve = '5'.padStart(64, '0')
+      const tampered = expiry?.hex.replace(data.policy.internalKey, offCurve)
+
+      expect(() => decodeVtxo(tampered ?? '')).toThrow(INVALID_PUBKEY_PATTERN)
     })
 
     it('rejects odd-length hex', () => {

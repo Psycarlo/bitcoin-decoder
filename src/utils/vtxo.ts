@@ -55,6 +55,8 @@ const VTXO_NO_FEE_AMOUNT_VERSION = 1
 
 const SCHNORR_SIGNATURE_LENGTH = 64
 const SHA256_LENGTH = 32
+const X_ONLY_PUBKEY_LENGTH = 32
+const EVEN_Y_PREFIX = 0x02
 const OUTPOINT_LENGTH = 36
 const TXID_LENGTH = 32
 
@@ -184,10 +186,9 @@ function toTxid(bytes: Uint8Array): string {
   return bytesToHex(Uint8Array.from(bytes).reverse())
 }
 
-function readPubkey(reader: Reader): Uint8Array {
-  const bytes = reader.readBytes(COMPRESSED_PUBKEY_LENGTH)
+function assertValidPubkey(compressed: Uint8Array): void {
   try {
-    assertCompressedPubkey(bytes)
+    assertCompressedPubkey(compressed)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     throw new DecodeError(
@@ -195,6 +196,18 @@ function readPubkey(reader: Reader): Uint8Array {
       'INVALID_VTXO'
     )
   }
+}
+
+function readPubkey(reader: Reader): Uint8Array {
+  const bytes = reader.readBytes(COMPRESSED_PUBKEY_LENGTH)
+  assertValidPubkey(bytes)
+  return bytes
+}
+
+function readXOnlyPubkey(reader: Reader): Uint8Array {
+  const bytes = reader.readBytes(X_ONLY_PUBKEY_LENGTH)
+  // BIP-340: an x-only key stands for the point with even Y.
+  assertValidPubkey(concatBytes(new Uint8Array([EVEN_Y_PREFIX]), bytes))
   return bytes
 }
 
@@ -390,7 +403,7 @@ function readPolicy(reader: Reader): VtxoPolicy {
     case POLICY_EXPIRY:
       return {
         kind: 'expiry',
-        internalKey: bytesToHex(reader.readBytes(SHA256_LENGTH))
+        internalKey: bytesToHex(readXOnlyPubkey(reader))
       }
 
     case POLICY_HARK_LEAF:
@@ -511,39 +524,56 @@ function delayTimelockSignScript(
   )
 }
 
-/** `OP_SIZE 32 OP_EQUALVERIFY OP_HASH160 <ripemd160(hash)> OP_EQUALVERIFY
- *  <pubkey> OP_CHECKSIG` */
-function hashAndSignScript(
-  unlockHash: Uint8Array,
-  xOnlyPubkey: Uint8Array
+/** bark's original (v0) hash clauses do not check the preimage length; the v1
+ *  clauses that replaced them do. */
+type HashClauseVersion = 'v0' | 'v1'
+
+/** `[OP_SIZE 32 OP_EQUALVERIFY] OP_HASH160 <ripemd160(hash)> OP_EQUALVERIFY` */
+function preimageCheck(
+  hash: Uint8Array,
+  version: HashClauseVersion
 ): Uint8Array {
   const PREIMAGE_LENGTH = 32
+  const lengthCheck =
+    version === 'v0'
+      ? new Uint8Array()
+      : concatBytes(
+          new Uint8Array([OP_SIZE]),
+          pushInt(PREIMAGE_LENGTH),
+          new Uint8Array([OP_EQUALVERIFY])
+        )
   return concatBytes(
-    new Uint8Array([OP_SIZE]),
-    pushInt(PREIMAGE_LENGTH),
-    new Uint8Array([OP_EQUALVERIFY, OP_HASH160]),
-    pushBytes(ripemd160(unlockHash)),
-    new Uint8Array([OP_EQUALVERIFY]),
+    lengthCheck,
+    new Uint8Array([OP_HASH160]),
+    pushBytes(ripemd160(hash)),
+    new Uint8Array([OP_EQUALVERIFY])
+  )
+}
+
+/** `<preimage check> <pubkey> OP_CHECKSIG` */
+function hashAndSignScript(
+  hash: Uint8Array,
+  xOnlyPubkey: Uint8Array,
+  version: HashClauseVersion
+): Uint8Array {
+  return concatBytes(
+    preimageCheck(hash, version),
     pushBytes(xOnlyPubkey),
     new Uint8Array([OP_CHECKSIG])
   )
 }
 
-/** `<delay> OP_CSV OP_DROP OP_SIZE 32 OP_EQUALVERIFY OP_HASH160
- *  <ripemd160(hash)> OP_EQUALVERIFY <pubkey> OP_CHECKSIG` */
+/** `<delay> OP_CSV OP_DROP <preimage check> <pubkey> OP_CHECKSIG` */
 function hashDelaySignScript(
   hash: Uint8Array,
   delay: number,
-  xOnlyPubkey: Uint8Array
+  xOnlyPubkey: Uint8Array,
+  version: HashClauseVersion
 ): Uint8Array {
-  const PREIMAGE_LENGTH = 32
   return concatBytes(
     pushInt(sequenceFromHeight(delay)),
-    new Uint8Array([OP_CSV, OP_DROP, OP_SIZE]),
-    pushInt(PREIMAGE_LENGTH),
-    new Uint8Array([OP_EQUALVERIFY, OP_HASH160]),
-    pushBytes(ripemd160(hash)),
-    new Uint8Array([OP_EQUALVERIFY]),
+    new Uint8Array([OP_CSV, OP_DROP]),
+    preimageCheck(hash, version),
     pushBytes(xOnlyPubkey),
     new Uint8Array([OP_CHECKSIG])
   )
@@ -626,7 +656,11 @@ function transitionInputScript(
   ])
   const internalKey = toXOnly(aggregate)
   const expiryLeaf = timelockSignScript(expiryHeight, xOnlyOf(serverPubkey))
-  const unlockLeaf = hashAndSignScript(unlockHash, internalKey)
+  const unlockLeaf = hashAndSignScript(
+    unlockHash,
+    internalKey,
+    transition.kind === 'hash-locked-cosigned' ? 'v0' : 'v1'
+  )
   return p2trScript(
     taprootOutputKey(internalKey, twoLeafRoot(expiryLeaf, unlockLeaf))
   )
@@ -646,7 +680,8 @@ function policyScript(
   const server = xOnlyOf(serverPubkey)
 
   if (policy.kind === 'server-owned') {
-    return p2trScript(server)
+    // Key-path only, but still tweaked: BIP-341 commits to the empty tree.
+    return p2trScript(taprootOutputKey(server))
   }
 
   if (policy.kind === 'expiry') {
@@ -677,7 +712,8 @@ function policyScript(
       const serverReveals = hashDelaySignScript(
         hexToBytes(policy.paymentHash),
         exitDelta,
-        server
+        server,
+        policy.kind === 'server-htlc-send' ? 'v0' : 'v1'
       )
       const userClaims = delayTimelockSignScript(
         exitDelta * DOUBLE,
@@ -699,7 +735,8 @@ function policyScript(
       const userReveals = hashDelaySignScript(
         hexToBytes(policy.paymentHash),
         policy.htlcExpiryDelta + exitDelta,
-        xOnlyOf(user)
+        xOnlyOf(user),
+        policy.kind === 'server-htlc-receive' ? 'v0' : 'v1'
       )
       // bark adds the server clause first for the receive policy.
       return p2trScript(
@@ -707,12 +744,29 @@ function policyScript(
       )
     }
 
+    case 'hark-forfeit':
+    case 'hark-forfeit-v1': {
+      // The server claims by revealing the preimage; otherwise the user takes
+      // the coin back after the exit delay.
+      const serverClaims = hashAndSignScript(
+        hexToBytes(policy.unlockHash),
+        server,
+        policy.kind === 'hark-forfeit' ? 'v0' : 'v1'
+      )
+      const userExits = delayedSignScript(exitDelta, xOnlyOf(user))
+      return p2trScript(
+        taprootOutputKey(aggregate, twoLeafRoot(serverClaims, userExits))
+      )
+    }
+
     default: {
-      // hArk leaf / forfeit: server expiry sweep plus an aggregate-signed
-      // preimage unlock.
-      const unlockHash = hexToBytes(policy.unlockHash)
+      // hArk leaf: server expiry sweep plus an aggregate-signed preimage unlock.
       const expiryLeaf = timelockSignScript(expiryHeight, server)
-      const unlockLeaf = hashAndSignScript(unlockHash, aggregate)
+      const unlockLeaf = hashAndSignScript(
+        hexToBytes(policy.unlockHash),
+        aggregate,
+        policy.kind === 'hark-leaf' ? 'v0' : 'v1'
+      )
       return p2trScript(
         taprootOutputKey(aggregate, twoLeafRoot(expiryLeaf, unlockLeaf))
       )
@@ -931,6 +985,16 @@ export function vtxo(input: string): VtxoData {
         exitDelta,
         expiryHeight
       )
+
+  // The point is fully determined by the rest of the encoding, so a mismatch
+  // means some field (e.g. the amount) does not belong to this VTXO.
+  const exit = exitChain.at(-1)
+  if (exit && (exit.txid !== point.txid || exit.vout !== point.vout)) {
+    throw new DecodeError(
+      'VTXO point does not match its exit chain',
+      'INVALID_VTXO'
+    )
+  }
 
   let totalFees = 0
   let isFullySigned = true
