@@ -229,7 +229,7 @@ async function enrichWithProfile(
  * The format is auto-detected from the input. This function never throws —
  * failures are returned as `{ valid: false, errorCode, errorMessage }`.
  *
- * Lightning addresses and LNURLs, including those inside BIP-321 URIs, are
+ * Lightning addresses (also inside BIP-321 URIs) and bare LNURL strings are
  * checked with a request to the host that they name. Two other lookups are
  * opt-in: Nostr profile fetch (`opts.nostr.fetchProfile`) and transaction
  * lookup (`opts.transaction.fetch`). Everything else decodes fully offline.
@@ -262,7 +262,7 @@ async function decode(
 ): Promise<DecodedData> {
   try {
     // Only payment inputs contain `@`. The name of a Lightning address can look
-    // like another format, as in `npub1…@npub.cash`.
+    // like a Nostr entity or an extended key, as in `npub1…@npub.cash`.
     if (input.includes('@')) {
       return { valid: true, kind: 'payment', ...(await decodeInput(input)) }
     }
