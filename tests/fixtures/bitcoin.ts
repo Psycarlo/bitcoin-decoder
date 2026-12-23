@@ -19,13 +19,7 @@ export const bitcoinAddresses = {
         programLength: 'bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqv8de0q'
       }
     },
-    p2wsh: {
-      valid: 'bc10qyp40l5u7z6zvx055lnyxrqnl3wkwcpjpdtsmkx9mq',
-      uppercase: 'BC10QYP40L5U7Z6ZVX055LNYXRQNL3WKWCPJPDTSMKX9MQ',
-      invalid: {
-        checksum: 'bc10qyp40l5u7z6zvx055lnyxrqnl3wkwcpjpdtsmkx9mb'
-      }
-    },
+    p2wsh: {},
     p2tr: {
       valid: 'bc1p00000000xxxhdqfw0zgkc0h00u9702naqf3k98kw554epmmkannqlvr5n0',
       uppercase:
@@ -35,6 +29,12 @@ export const bitcoinAddresses = {
           'bc1p00000000xxxhdqfw0zgkc0h00u9702naqf3k98kw554epmmkannqlvr5n1',
         programLength: 'bc1pqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmmente'
       }
+    },
+    futureWitness: {
+      v2: 'bc1zw508d6qejxtdg4y5r3zarvaryvaxxpcs',
+      v15: 'bc10qyp40l5u7z6zvx055lnyxrqnl3wkwcpjpdtsmkx9mq',
+      v15Uppercase: 'BC10QYP40L5U7Z6ZVX055LNYXRQNL3WKWCPJPDTSMKX9MQ',
+      v16: 'bc1sw50qgdz25j'
     }
   },
   testnet: {
@@ -67,7 +67,8 @@ export const bitcoinAddresses = {
         checksum:
           'tb1p0000ctmd96wsfakv098sxm9vmm9nu4zjadw8fw84j3zt8fa0kmzqpyqkc7'
       }
-    }
+    },
+    futureWitness: { v2: 'tb1zw508d6qejxtdg4y5r3zarvaryv5p829g' }
   },
   signet: {
     p2pkh: {
@@ -111,6 +112,7 @@ export const bitcoinAddresses = {
       valid: 'bcrt1pspfm8tpmp66sj3783k5n4el99j69my3qpfd8c9aczftx7jttpk5qp7earw',
       uppercase:
         'BCRT1PSPFM8TPMP66SJ3783K5N4EL99J69MY3QPFD8C9ACZFTX7JTTPK5QP7EARW'
-    }
+    },
+    futureWitness: { v2: 'bcrt1zw508d6qejxtdg4y5r3zarvaryv2wuatf' }
   }
 }

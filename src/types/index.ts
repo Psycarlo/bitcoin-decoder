@@ -22,7 +22,14 @@ export type DestinationType =
   | 'lnaddress'
   | 'ark-address'
 
-export type BitcoinAddressType = 'p2pkh' | 'p2sh' | 'p2wpkh' | 'p2wsh' | 'p2tr'
+export type BitcoinAddressType =
+  | 'p2pkh'
+  | 'p2sh'
+  | 'p2wpkh'
+  | 'p2wsh'
+  | 'p2tr'
+  /** Witness versions 2 to 16, which have no defined meaning yet */
+  | 'unknown'
 
 export type Destination =
   | {

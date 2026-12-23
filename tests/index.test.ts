@@ -586,6 +586,22 @@ describe('Bitcoin Decode', () => {
   })
 
   describe('Bitcoin addresses', () => {
+    it.each([
+      [bitcoinAddresses.mainnet.futureWitness.v2, 'mainnet'],
+      [bitcoinAddresses.mainnet.futureWitness.v15, 'mainnet'],
+      [bitcoinAddresses.mainnet.futureWitness.v16, 'mainnet'],
+      [bitcoinAddresses.testnet.futureWitness.v2, 'testnet'],
+      [bitcoinAddresses.regtest.futureWitness.v2, 'testnet']
+    ])('should not label the future witness address %s as P2TR', async (input, network) => {
+      const result = await decode(input)
+
+      expect(result).toMatchObject({
+        valid: true,
+        network,
+        destination: { type: 'bitcoin-address', addressType: 'unknown' }
+      })
+    })
+
     describe('Mainnet', () => {
       it('should decode a valid P2PKH address', async () => {
         const input = bitcoinAddresses.mainnet.p2pkh.valid
@@ -646,7 +662,7 @@ describe('Bitcoin Decode', () => {
       })
 
       it('should normalize uppercase witness address', async () => {
-        const input = bitcoinAddresses.mainnet.p2wsh.uppercase
+        const input = bitcoinAddresses.mainnet.futureWitness.v15Uppercase
         const result = await decode(input)
 
         expect(result.valid).toBe(true)
@@ -655,7 +671,7 @@ describe('Bitcoin Decode', () => {
         }
         expect(result.input).toBe(input)
         expect(result.destination.value).toBe(input.toLowerCase())
-        expect(result.destination.addressType).toBe('p2tr')
+        expect(result.destination.addressType).toBe('unknown')
         expect(result.network).toBe('mainnet')
       })
 

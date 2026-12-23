@@ -64,7 +64,7 @@ function getSegwitAddressType(
     return programLength === 20 ? 'p2wpkh' : 'p2wsh'
   }
 
-  return 'p2tr'
+  return version === 1 ? 'p2tr' : 'unknown'
 }
 
 function validateSegwit(input: string): BitcoinAddressType {

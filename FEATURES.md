@@ -9,7 +9,7 @@ What `bitcoin-decoder` can currently decode.
 - [x] P2WPKH addresses (bech32, `bc1q...` / `tb1q...` / `bcrt1q...`)
 - [x] P2WSH addresses (bech32, 32-byte witness program)
 - [x] P2TR addresses (bech32m, witness v1)
-- [x] Future witness versions v2–v16 (bech32m, 2–40 byte program)
+- [x] Future witness versions v2–v16 (bech32m, 2–40 byte program), with `addressType: 'unknown'`
 
 ## Destination normalization
 
