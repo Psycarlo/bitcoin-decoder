@@ -1,8 +1,10 @@
 // @ts-nocheck
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { serve } from 'bun'
+import { nprofileEncode } from 'nostr-tools/nip19'
 import { SimplePool } from 'nostr-tools/pool'
 import { decode, wellKnown } from '../src'
+import { DEFAULT_NOSTR_RELAYS } from '../src/constants/nostr-relays'
 import { ArkAddresses } from './fixtures/ark'
 import { bip321URIs } from './fixtures/bip-321'
 import { bitcoinAddresses } from './fixtures/bitcoin'
@@ -1437,6 +1439,75 @@ describe('Bitcoin Decode', () => {
       expect(profile?.status).toBe('ok')
       if (profile?.status === 'ok') {
         expect(profile.data.name).toBe('newest-alice')
+      }
+    })
+
+    it.each([
+      { hints: ['wss://'], expected: DEFAULT_NOSTR_RELAYS },
+      {
+        hints: ['wss://bad host', 'wss://relay.example.com'],
+        expected: ['wss://relay.example.com']
+      }
+    ])('ignores the invalid relay hints of an nprofile: $hints', async ({
+      hints,
+      expected
+    }) => {
+      querySpy.mockResolvedValue([nostrProfileFixtures.validEvent])
+
+      const nprofile = nprofileEncode({
+        pubkey: nostrProfileFixtures.pubkey,
+        relays: hints
+      })
+      const result = await decode(nprofile, { nostr: { fetchProfile: true } })
+
+      expect(result).toMatchObject({
+        valid: true,
+        entity: { data: { relays: hints, profile: { status: 'ok' } } }
+      })
+      expect(querySpy.mock.calls[0]?.[0]).toEqual(expected)
+    })
+
+    it('returns error when every relay of the caller is invalid', async () => {
+      const result = await decode(nostrProfileFixtures.npub, {
+        nostr: { fetchProfile: true, relays: ['wss://', 'not a url'] }
+      })
+
+      expect(result).toMatchObject({
+        valid: true,
+        entity: {
+          data: { profile: { status: 'error', message: 'No valid relay URL' } }
+        }
+      })
+      expect(querySpy).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Nostr profile fetch (local relay)', () => {
+    it('returns timeout when a relay connects and never answers', async () => {
+      const closed = Promise.withResolvers<void>()
+      const server = serve({
+        port: 0,
+        fetch: (request, self) =>
+          self.upgrade(request) ? undefined : new Response(null),
+        websocket: { message: () => undefined, close: () => closed.resolve() }
+      })
+
+      try {
+        const result = await decode(nostrProfileFixtures.npub, {
+          nostr: {
+            fetchProfile: true,
+            relays: [`ws://localhost:${server.port}`],
+            timeout: 100
+          }
+        })
+
+        expect(result).toMatchObject({
+          valid: true,
+          entity: { data: { profile: { status: 'timeout' } } }
+        })
+        await closed.promise
+      } finally {
+        await server.stop(true)
       }
     })
   })

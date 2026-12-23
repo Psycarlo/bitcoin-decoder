@@ -1,6 +1,7 @@
 import { SimplePool } from 'nostr-tools/pool'
 import type { Event } from 'nostr-tools/pure'
 import { verifyEvent } from 'nostr-tools/pure'
+import { normalizeURL } from 'nostr-tools/utils'
 import { DEFAULT_NOSTR_RELAYS } from '../constants/nostr-relays'
 import type { NostrProfile, ProfileFetchResult } from '../types'
 
@@ -9,7 +10,10 @@ const PROFILE_KIND = 0
 
 type FetchProfileParams = {
   pubkey: string
+  /** Relays chosen by the caller. */
   relays?: string[]
+  /** Relays suggested by the entity itself, which anyone can write. */
+  relayHints?: string[]
   timeout?: number
   verify?: boolean
 }
@@ -66,16 +70,42 @@ function dedupe(values: string[]): string[] {
   return Array.from(new Set(values))
 }
 
+/** Given a URL that it cannot parse, `SimplePool` throws where the error cannot
+ *  be caught, and its query never settles. */
+function isRelayUrl(url: string): boolean {
+  try {
+    normalizeURL(url)
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function fetchProfile({
   pubkey,
-  relays,
+  relays = [],
+  relayHints = [],
   timeout = DEFAULT_TIMEOUT_MS,
   verify = true
 }: FetchProfileParams): Promise<ProfileFetchResult> {
+  const requested = [...relays, ...relayHints.filter(isRelayUrl)]
   const relayList = dedupe(
-    relays && relays.length > 0 ? relays : DEFAULT_NOSTR_RELAYS
-  )
+    requested.length > 0 ? requested : DEFAULT_NOSTR_RELAYS
+  ).filter(isRelayUrl)
+  if (relayList.length === 0) {
+    return { status: 'error', message: 'No valid relay URL' }
+  }
+
   const pool = new SimplePool()
+  // The pool applies its limits to connecting and to querying separately, does
+  // not report when one is reached, and leaves a socket that is still connecting
+  // open. Closing the pool ends the query with the events received so far.
+  pool.maxWaitForConnection = timeout
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    pool.close(relayList)
+  }, timeout)
 
   let events: Event[]
   try {
@@ -85,16 +115,16 @@ async function fetchProfile({
       { maxWait: timeout }
     )
   } catch (error) {
-    pool.close(relayList)
     const message =
       error instanceof Error ? error.message : 'Unknown relay error'
     return { status: 'error', message }
   } finally {
+    clearTimeout(timer)
     pool.close(relayList)
   }
 
   if (events.length === 0) {
-    return { status: 'not-found' }
+    return { status: timedOut ? 'timeout' : 'not-found' }
   }
 
   const newest = pickNewest(events)

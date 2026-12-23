@@ -203,12 +203,10 @@ async function enrichWithProfile(
   }
 
   if (entity.type === 'nprofile') {
-    const relays = Array.from(
-      new Set([...(nostrOpts.relays ?? []), ...entity.data.relays])
-    )
     const profile = await fetchProfile({
       pubkey: entity.data.pubkey,
-      relays: relays.length > 0 ? relays : undefined,
+      relays: nostrOpts.relays,
+      relayHints: entity.data.relays,
       timeout: nostrOpts.timeout,
       verify: nostrOpts.verify
     })
