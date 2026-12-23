@@ -268,6 +268,65 @@ describe('Bitcoin Decode', () => {
         expect(result.errorCode).toBe('INVALID_LNADDRESS')
       })
 
+      it('should report a timeout while reading the body as LNADDRESS_UNREACHABLE', async () => {
+        const body = new ReadableStream({
+          start(controller) {
+            controller.error(new DOMException('timed out', 'TimeoutError'))
+          }
+        })
+        spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body))
+
+        const result = await decode('user@example.com')
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('LNADDRESS_UNREACHABLE')
+        expect(result.errorMessage).toContain('timed out after')
+      })
+
+      it('should report a JSON null body as INVALID_LNADDRESS', async () => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(null))
+
+        const result = await decode('user@example.com')
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
+      it('should report a non-JSON body as INVALID_LNADDRESS', async () => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(
+          new Response('<html></html>')
+        )
+
+        const result = await decode('user@example.com')
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
+      it('should reject a second @ without contacting any host', async () => {
+        const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+          Response.json(payRequest)
+        )
+
+        const result = await decode('user@good.com@evil.com')
+
+        expect(fetchSpy).not.toHaveBeenCalled()
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
       it('should resolve to null from wellKnown when the host is unreachable', async () => {
         spyOn(globalThis, 'fetch').mockRejectedValue(
           new TypeError('Failed to fetch')
