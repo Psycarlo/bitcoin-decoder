@@ -126,7 +126,8 @@ export type NostrDecodeOptions = {
   fetchProfile?: boolean
   /** Relays to query. Defaults to a small public set. */
   relays?: NostrRelayUrl[]
-  /** Max time to wait for events across all relays, in ms. Default 5000. */
+  /** Max time to wait for events across all relays, in ms. Default 5000, which
+   *  is also used for 0 and other values that are not positive. */
   timeout?: number
   /** When true, verify schnorr signature of profile event. Default true. */
   verify?: boolean

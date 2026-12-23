@@ -1524,6 +1524,25 @@ describe('Bitcoin Decode', () => {
       expect(querySpy.mock.calls[0]?.[0]).toEqual(expected)
     })
 
+    it.each([
+      [0, 5000],
+      [-1, 5000],
+      [Number.NaN, 5000],
+      [Number.POSITIVE_INFINITY, 2 ** 31 - 1]
+    ])('turns a timeout of %p into %p ms', async (timeout, maxWait) => {
+      querySpy.mockResolvedValue([])
+
+      const result = await decode(nostrProfileFixtures.npub, {
+        nostr: { fetchProfile: true, timeout }
+      })
+
+      expect(result).toMatchObject({
+        valid: true,
+        entity: { data: { profile: { status: 'not-found' } } }
+      })
+      expect(querySpy.mock.calls[0]?.[2]).toEqual({ maxWait })
+    })
+
     it('returns error when every relay of the caller is invalid', async () => {
       const result = await decode(nostrProfileFixtures.npub, {
         nostr: { fetchProfile: true, relays: ['wss://', 'not a url'] }
@@ -1554,7 +1573,7 @@ describe('Bitcoin Decode', () => {
           nostr: {
             fetchProfile: true,
             relays: [`ws://localhost:${server.port}`],
-            timeout: 100
+            timeout: 500
           }
         })
 

@@ -6,6 +6,8 @@ import { DEFAULT_NOSTR_RELAYS } from '../constants/nostr-relays'
 import type { NostrProfile, ProfileFetchResult } from '../types'
 
 const DEFAULT_TIMEOUT_MS = 5000
+/** The longest delay that `setTimeout` accepts. It fires a longer one at once. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1
 const PROFILE_KIND = 0
 
 type FetchProfileParams = {
@@ -81,6 +83,11 @@ function isRelayUrl(url: string): boolean {
   }
 }
 
+/** `SimplePool` waits forever when it is given a limit of 0 or `NaN`. */
+function normalizeTimeout(timeout: number): number {
+  return timeout > 0 ? Math.min(timeout, MAX_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS
+}
+
 async function fetchProfile({
   pubkey,
   relays = [],
@@ -96,23 +103,24 @@ async function fetchProfile({
     return { status: 'error', message: 'No valid relay URL' }
   }
 
+  const maxWait = normalizeTimeout(timeout)
   const pool = new SimplePool()
   // The pool applies its limits to connecting and to querying separately, does
   // not report when one is reached, and leaves a socket that is still connecting
   // open. Closing the pool ends the query with the events received so far.
-  pool.maxWaitForConnection = timeout
+  pool.maxWaitForConnection = maxWait
   let timedOut = false
   const timer = setTimeout(() => {
     timedOut = true
     pool.close(relayList)
-  }, timeout)
+  }, maxWait)
 
   let events: Event[]
   try {
     events = await pool.querySync(
       relayList,
       { kinds: [PROFILE_KIND], authors: [pubkey], limit: 1 },
-      { maxWait: timeout }
+      { maxWait }
     )
   } catch (error) {
     const message =
