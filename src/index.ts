@@ -132,12 +132,17 @@ async function decodeInput(input: string): Promise<SuccessPayload> {
     return decodeBolt11(input, input.slice(LIGHTNING_PREFIX.length))
   }
 
-  if (BOLT11_PREFIXES.some((prefix) => lowerInput.startsWith(prefix))) {
-    return decodeBolt11(input, input)
+  if (input.includes('@')) {
+    return await decodeLightningAddress(input)
   }
 
+  // Before BOLT11, whose `lnbcrt` prefix also matches `lnbcrto1` offers.
   if (BOLT12_PREFIXES.some((prefix) => lowerInput.startsWith(prefix))) {
     return decodeBolt12(input, input)
+  }
+
+  if (BOLT11_PREFIXES.some((prefix) => lowerInput.startsWith(prefix))) {
+    return decodeBolt11(input, input)
   }
 
   if (lowerInput.startsWith(LNURL_PREFIX)) {
@@ -146,10 +151,6 @@ async function decodeInput(input: string): Promise<SuccessPayload> {
 
   if (ARK_PREFIXES.some((prefix) => lowerInput.startsWith(prefix))) {
     return decodeArk(input)
-  }
-
-  if (input.includes('@')) {
-    return await decodeLightningAddress(input)
   }
 
   if (
@@ -255,6 +256,11 @@ async function decode(
   opts: DecodeOptions = {}
 ): Promise<DecodedData> {
   try {
+    // Only payment inputs contain `@`. The name of a Lightning address can look
+    // like another format, as in `npub1…@npub.cash`.
+    if (input.includes('@')) {
+      return { valid: true, kind: 'payment', ...(await decodeInput(input)) }
+    }
     const lowerInput = input.toLowerCase()
     if (isNostrInput(lowerInput)) {
       const entity = await enrichWithProfile(nostr(input), opts)

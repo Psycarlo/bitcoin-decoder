@@ -63,6 +63,17 @@ describe('Bitcoin Decode', () => {
   })
 
   describe('Bolt12', () => {
+    it('should decode a regtest bolt12 offer', async () => {
+      const input = bolt12Offers.mainnet.valid.replace('lno1', 'lnbcrto1')
+      const result = await decode(input)
+
+      expect(result).toMatchObject({
+        valid: true,
+        network: 'testnet',
+        destination: { type: 'bolt12', value: input }
+      })
+    })
+
     it('should decode a mainnet bolt12 offer', async () => {
       const input = bolt12Offers.mainnet.valid
       const result = await decode(input)
@@ -313,6 +324,36 @@ describe('Bitcoin Decode', () => {
           return
         }
         expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
+      it.each([
+        'npub1alice@example.com',
+        'lnbc@example.com',
+        'lno1@example.com',
+        'lnurl@example.com',
+        'ark1@example.com'
+      ])('should decode %s although its name starts like another format', async (input) => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(payRequest))
+
+        const result = await decode(input)
+
+        expect(result).toMatchObject({
+          valid: true,
+          kind: 'payment',
+          network: 'unknown',
+          destination: { type: 'lnaddress', value: input }
+        })
+      })
+
+      it('should not read a network from the name in a BIP-321 URI', async () => {
+        spyOn(globalThis, 'fetch').mockImplementation(async () =>
+          Response.json(payRequest)
+        )
+
+        for (const name of ['mike', 'nora', '1bob', 'arkansas']) {
+          const result = await decode(`bitcoin:?lightning=${name}@example.com`)
+          expect(result).toMatchObject({ valid: true, network: 'unknown' })
+        }
       })
 
       it('should reject a second @ without contacting any host', async () => {
