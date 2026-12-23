@@ -77,6 +77,18 @@ describe('Bitcoin Decode', () => {
         bolt12Offers.mainnet.metadata.description
       )
     })
+
+    for (const { name, offer } of bolt12Offers.malformed) {
+      it(`should reject a malformed offer: ${name}`, async () => {
+        const result = await decode(offer)
+
+        expect(result.valid).toBe(false)
+        if (result.valid) {
+          return
+        }
+        expect(result.errorCode).toBe('INVALID_BOLT12')
+      })
+    }
   })
 
   describe('Lightning addresses', () => {

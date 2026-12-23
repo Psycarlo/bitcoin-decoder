@@ -1,5 +1,6 @@
 import { bech32, hex, utf8 } from '@scure/base'
 import type { ParsedDestination } from '../types'
+import { DecodeError } from '../types'
 import { normalizeDestinationValue } from './normalize'
 
 const BECH32_ALPHABET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
@@ -36,27 +37,38 @@ type DecodedOffer = {
   sections: { name: string; value: unknown }[]
 }
 
+function readBytes(
+  data: Uint8Array,
+  offset: number,
+  length: number
+): Uint8Array {
+  const end = offset + length
+  if (end > data.length) {
+    throw new DecodeError('BOLT12 offer ended early', 'INVALID_BOLT12')
+  }
+  return data.slice(offset, end)
+}
+
+function bigEndianToNumber(bytes: Uint8Array): number {
+  let n = 0
+  for (const byte of bytes) {
+    n = n * 256 + byte
+  }
+  return n
+}
+
 /** Read a BigSize integer (variable-length encoding from the Lightning spec). */
 function readBigSize(data: Uint8Array, offset: number): [number, number] {
-  const first = data[offset]
-  if (first === undefined) {
-    throw new Error('Unexpected end of data')
-  }
+  const first = bigEndianToNumber(readBytes(data, offset, 1))
 
   if (first < 0xfd) {
     return [first, offset + 1]
   }
   if (first === 0xfd) {
-    return [(data[offset + 1] ?? 0) * 256 + (data[offset + 2] ?? 0), offset + 3]
+    return [bigEndianToNumber(readBytes(data, offset + 1, 2)), offset + 3]
   }
   if (first === 0xfe) {
-    return [
-      (data[offset + 1] ?? 0) * 16_777_216 +
-        (data[offset + 2] ?? 0) * 65_536 +
-        (data[offset + 3] ?? 0) * 256 +
-        (data[offset + 4] ?? 0),
-      offset + 5
-    ]
+    return [bigEndianToNumber(readBytes(data, offset + 1, 4)), offset + 5]
   }
   throw new Error('BigSize value too large')
 }
@@ -82,13 +94,8 @@ function parseValue(type: number, value: Uint8Array): unknown {
     case 'offer_absolute_expiry':
     case 'invoice_created_at':
     case 'invoice_relative_expiry':
-    case 'invoice_amount': {
-      let n = 0
-      for (const byte of value) {
-        n = n * 256 + byte
-      }
-      return n
-    }
+    case 'invoice_amount':
+      return bigEndianToNumber(value)
     case 'offer_chains': {
       const chains: string[] = []
       for (let i = 0; i < value.length; i += 32) {
@@ -159,7 +166,7 @@ function decode(offerRequest: string): DecodedOffer {
   while (offset < data.length) {
     const [type, afterType] = readBigSize(data, offset)
     const [length, afterLength] = readBigSize(data, afterType)
-    const value = data.slice(afterLength, afterLength + length)
+    const value = readBytes(data, afterLength, length)
     offset = afterLength + length
 
     const name = TLV_TYPES[type] ?? `unknown_${type}`
@@ -167,6 +174,10 @@ function decode(offerRequest: string): DecodedOffer {
       name,
       value: parseValue(type, value)
     })
+  }
+
+  if (sections.length === 0) {
+    throw new DecodeError('BOLT12 offer is empty', 'INVALID_BOLT12')
   }
 
   return { offerRequest, sections }

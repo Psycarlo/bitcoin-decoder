@@ -8,5 +8,13 @@ export const bolt12Offers = {
   },
   testnet: {},
   signet: {},
-  regtest: {}
+  regtest: {},
+  // Malformed offers from the BOLT12 spec's test vectors (offers-test.json).
+  malformed: [
+    { name: 'empty', offer: 'lno1' },
+    { name: 'truncated at type', offer: 'lno1pg' },
+    { name: 'truncated in length', offer: 'lno1pt7s' },
+    { name: 'truncated after length', offer: 'lno1pgpq' },
+    { name: 'truncated in description', offer: 'lno1pgpyz' }
+  ]
 }
