@@ -586,6 +586,7 @@ describe('Bitcoin Decode', () => {
 
     it.each([
       ['https://Example.com', 'example.com'],
+      ['HTTPS://EXAMPLE.COM/pay', 'example.com'],
       ['https://example.com:8443/pay?id=1', 'example.com:8443'],
       ['https://my_shop.example.com/pay', 'my_shop.example.com'],
       ['https://localhost:3000/pay', 'localhost:3000'],
@@ -602,6 +603,16 @@ describe('Bitcoin Decode', () => {
 
     it('should reject an LNURL with a wrong checksum', async () => {
       const result = await decode(`${encodeLnurl('https://example.com')}q`)
+
+      expect(result).toMatchObject({ valid: false, errorCode: 'INVALID_LNURL' })
+    })
+
+    it('should reject an LNURL with invalid padding', async () => {
+      const words = bech32.toWords(new TextEncoder().encode('https://a.com'))
+      const lastWord = words.pop()
+      const result = await decode(
+        bech32.encode('lnurl', [...words, lastWord + 1])
+      )
 
       expect(result).toMatchObject({ valid: false, errorCode: 'INVALID_LNURL' })
     })
@@ -658,6 +669,20 @@ describe('Bitcoin Decode', () => {
           destination: { type: 'lnurl', payRequest }
         })
         expect(fetchSpy.mock.calls.map(([target]) => target)).toEqual([url])
+      })
+
+      it('should send the request to the port of an LNURL', async () => {
+        const urlWithPort = 'https://example.com:8443/pay'
+        const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+          Response.json(PAY_REQUEST)
+        )
+
+        const result = await decode(encodeLnurl(urlWithPort), RESOLVE)
+
+        expect(result.valid).toBe(true)
+        expect(fetchSpy.mock.calls.map(([target]) => target)).toEqual([
+          urlWithPort
+        ])
       })
 
       it.each([
