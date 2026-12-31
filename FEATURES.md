@@ -25,8 +25,9 @@ What `bitcoin-decoder` can currently decode.
 - [x] `lightning:` URI prefix
 - [x] BOLT12 offers (`lno1`, `lnbcrto1`, `lnto1`)
 - [x] BOLT12 offers without checksum (e.g. Phoenix wallet)
-- [x] LNURL (bech32-encoded, endpoint reachability check)
-- [x] Lightning addresses (`user@domain`, LNURL-pay well-known lookup)
+- [x] LNURL (bech32-encoded, HTTPS), with its `url` and `host`
+- [x] Lightning addresses (`user@domain`, LUD-16), with their `url` and `host`
+- [x] Offline by default, with an optional LUD-06 pay request lookup, returned as `payRequest` (`decode(input, { lightning: { resolve: true } })`)
 
 ## Ark
 
@@ -58,6 +59,7 @@ exit chain terminates at the VTXO's encoded `point`.
 - [x] BIP-321 offer (BOLT12) param
 - [x] BIP-321 Ark param
 - [x] BIP-321 amount param and other metadata
+- [x] BIP-321 fragment (everything after `#`) is ignored
 
 ## Network detection
 
