@@ -84,7 +84,8 @@ async function lightningAddress(
 
 /**
  * Request the LUD-06 payment details of a Lightning address. Always contacts
- * the host, which then sees the user's IP.
+ * the host, which then sees the user's IP, also when it is a local name such as
+ * `*.local`.
  *
  * Resolves to `null` for anything that is not a usable pay request, including an
  * unreachable host. Use `decode` with `lightning.resolve` to tell those apart.

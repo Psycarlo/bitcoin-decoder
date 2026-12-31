@@ -198,6 +198,8 @@ export type ParsedLNAddress = {
   domain: string
 }
 
+/** As the host sent it. Only checked for being present, so check the values and
+ *  the `callback` URL before use. */
 export type WellKnown = {
   callback: string
   minSendable: number
