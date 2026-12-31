@@ -1,8 +1,55 @@
 // @ts-nocheck
 import { describe, expect, it } from 'bun:test'
-import { decode } from '../src'
+import { decode, wellKnown } from '../src'
+import { lightningAddresses } from './fixtures/lightning-address'
+import { lnurls } from './fixtures/lnurl'
+
+const RESOLVE = { lightning: { resolve: true } }
 
 describe('Live integration', () => {
+  describe('Lightning addresses and LNURL', () => {
+    it.each([
+      lightningAddresses.valid.medusa,
+      lightningAddresses.valid.wos,
+      lnurls.valid.medusa
+    ])('resolves %s', async (input) => {
+      const result = await decode(input, RESOLVE)
+
+      expect(result.valid).toBe(true)
+    }, 15_000)
+
+    it.each([
+      lightningAddresses.invalid.medusa,
+      lightningAddresses.invalid.wos,
+      lightningAddresses.invalid.notfound
+    ])('rejects %s, which does not exist', async (input) => {
+      const result = await decode(input, RESOLVE)
+
+      expect(result).toMatchObject({
+        valid: false,
+        errorCode: 'INVALID_LNADDRESS'
+      })
+    }, 15_000)
+
+    it.each([
+      lightningAddresses.valid.medusa,
+      lightningAddresses.valid.wos
+    ])('returns the payment details of %s from wellKnown', async (input) => {
+      const result = await wellKnown(input)
+
+      expect(result?.callback).toBeDefined()
+      expect(result?.minSendable).toBeDefined()
+      expect(result?.maxSendable).toBeDefined()
+    }, 15_000)
+
+    it.each([
+      lightningAddresses.invalid.medusa,
+      lightningAddresses.invalid.wos
+    ])('returns null for %s from wellKnown', async (input) => {
+      expect(await wellKnown(input)).toBeNull()
+    }, 15_000)
+  })
+
   describe('Nostr profile fetch', () => {
     it('fetches a real profile from public relays', async () => {
       const npub =

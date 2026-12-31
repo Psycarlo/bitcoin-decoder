@@ -1,9 +1,13 @@
-import type { ParsedDestination, ParsedLNAddress, WellKnown } from '../types'
+import type {
+  LightningDecodeOptions,
+  ParsedDestination,
+  ParsedLNAddress,
+  WellKnown
+} from '../types'
 import { DecodeError } from '../types'
 import { isDomainName } from './host'
+import { fetchPayRequest, fetchPublicPayRequest } from './pay-request'
 
-const BASE_URL = 'https://'
-const FETCH_TIMEOUT_MS = 5000
 /** The characters that LUD-16 allows, and `+` for tags. A name of only `.` or
  *  `..` would change the path of the request. */
 const USERNAME = /^(?!\.{1,2}$)[a-z0-9._+-]+$/
@@ -26,85 +30,67 @@ function parse(input: string): ParsedLNAddress {
   return { username, domain }
 }
 
-function endpoint(parsed: ParsedLNAddress): string {
-  return `${BASE_URL}${parsed.domain}/.well-known/lnurlp/${parsed.username}`
+/** LUD-16: `http` for onion domains, `https` for any other. */
+function endpoint({ username, domain }: ParsedLNAddress): string {
+  const scheme = domain.endsWith('.onion') ? 'http' : 'https'
+  return `${scheme}://${domain}/.well-known/lnurlp/${username}`
 }
 
-// No request headers: a `Content-Type` on a bodyless GET makes the request
-// non-simple, and the CORS preflight it triggers is rejected by hosts that
-// only implement GET on the well-known path.
-async function fetchBody(url: string): Promise<string> {
-  try {
-    const response = await fetch(url, {
-      method: 'GET',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-    })
-    return await response.text()
-  } catch (error) {
-    if (error instanceof Error && error.name === 'TimeoutError') {
-      throw new DecodeError(
-        `Lightning address request timed out after ${FETCH_TIMEOUT_MS}ms`,
-        'LNADDRESS_UNREACHABLE'
-      )
-    }
-    const message =
-      error instanceof Error ? error.message : 'Unknown network error'
+async function resolve(
+  parsed: ParsedLNAddress,
+  timeout?: number
+): Promise<WellKnown> {
+  const result = await fetchPublicPayRequest(
+    parsed.domain,
+    endpoint(parsed),
+    timeout
+  )
+
+  if (result.status === 'unreachable') {
     throw new DecodeError(
-      `Lightning address fetch failed: ${message}`,
+      `Lightning address fetch failed: ${result.message}`,
       'LNADDRESS_UNREACHABLE'
     )
   }
-}
-
-async function fetchWellKnown(url: string): Promise<WellKnown | null> {
-  const body = await fetchBody(url)
-
-  let json: Record<string, unknown> | null
-  try {
-    json = JSON.parse(body)
-  } catch {
-    return null
-  }
-
-  const { callback, minSendable, maxSendable, commentAllowed, metadata } =
-    json ?? {}
-
-  if (!(callback && minSendable && maxSendable)) {
-    return null
-  }
-
-  return {
-    callback,
-    minSendable,
-    maxSendable,
-    commentAllowed,
-    metadata
-  } as WellKnown
-}
-
-async function lightningAddress(input: string): Promise<ParsedDestination> {
-  const parsed = parse(input)
-  const value = `${parsed.username}@${parsed.domain}`
-  const result = await fetchWellKnown(endpoint(parsed))
-
-  if (!result) {
+  if (result.status === 'invalid') {
     throw new DecodeError(
-      `Lightning address not found: ${input}`,
+      `Lightning address not found: ${parsed.username}@${parsed.domain}`,
       'INVALID_LNADDRESS'
     )
   }
+  return result.data
+}
+
+async function lightningAddress(
+  input: string,
+  opts: LightningDecodeOptions = {}
+): Promise<ParsedDestination> {
+  const parsed = parse(input)
+  const payRequest = opts.resolve
+    ? await resolve(parsed, opts.timeout)
+    : undefined
 
   return {
     destination: {
-      value,
+      value: `${parsed.username}@${parsed.domain}`,
       protocol: 'lightning',
-      type: 'lnaddress'
+      type: 'lnaddress',
+      host: parsed.domain,
+      url: endpoint(parsed),
+      ...(payRequest && { payRequest })
     }
   }
 }
 
-// Resolves to `null` for anything that is not a usable payRequest, including
-// an unreachable host. Use `lightningAddress` to tell those cases apart.
+/**
+ * Request the LUD-06 payment details of a Lightning address. Always contacts
+ * the host, which then sees the user's IP.
+ *
+ * Resolves to `null` for anything that is not a usable pay request, including an
+ * unreachable host. Use `decode` with `lightning.resolve` to tell those apart.
+ *
+ * @param lnaddress - A Lightning address, or a URL when `needsParse` is false.
+ */
 async function wellKnown(
   lnaddress: string,
   needsParse = true
@@ -119,11 +105,8 @@ async function wellKnown(
     }
   }
 
-  try {
-    return await fetchWellKnown(url)
-  } catch {
-    return null
-  }
+  const result = await fetchPayRequest(url)
+  return result.status === 'ok' ? result.data : null
 }
 
 export { lightningAddress, parse, wellKnown }

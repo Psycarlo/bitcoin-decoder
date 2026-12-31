@@ -18,12 +18,60 @@ import { nostrEntities } from './fixtures/nostr'
 import { nostrProfileFixtures } from './fixtures/nostr-profile'
 import { psbts } from './fixtures/psbt'
 
+const RESOLVE = { lightning: { resolve: true } }
+
+const PAY_REQUEST = {
+  tag: 'payRequest',
+  callback: 'https://example.com/api/lnurlp/user/',
+  minSendable: 1000,
+  maxSendable: 100_000_000
+}
+
 function encodeLnurl(url: string): string {
   const words = bech32.toWords(new TextEncoder().encode(url))
   return bech32.encode('lnurl', words, 2000)
 }
 
+function collectStrings(value: unknown): string[] {
+  if (typeof value === 'string') {
+    return [value]
+  }
+  return value && typeof value === 'object'
+    ? Object.values(value).flatMap(collectStrings)
+    : []
+}
+
 describe('Bitcoin Decode', () => {
+  it('sends no request for any input by default', async () => {
+    const fetchSpy = spyOn(globalThis, 'fetch').mockRejectedValue(
+      new Error('decode sent a request')
+    )
+    const relaySpy = spyOn(SimplePool.prototype, 'querySync')
+    const inputs = collectStrings([
+      ArkAddresses,
+      bip321URIs,
+      bitcoinAddresses,
+      bolt11Invoices,
+      bolt12Offers,
+      extendedKeys,
+      lightningAddresses,
+      lnurls,
+      nostrEntities,
+      psbts,
+      'a16f3ce4dd5deb92d98ef5cf8afeaf0775ebca408f708b2146c4fb42b41e14be'
+    ])
+
+    for (const input of inputs) {
+      await decode(input)
+    }
+    const requests = fetchSpy.mock.calls.length + relaySpy.mock.calls.length
+    fetchSpy.mockRestore()
+    relaySpy.mockRestore()
+
+    expect(inputs.length).toBeGreaterThan(50)
+    expect(requests).toBe(0)
+  })
+
   describe('Bolt11', () => {
     it('should decode a testnet bolt11 invoice', async () => {
       const input = bolt11Invoices.testnet.valid
@@ -125,6 +173,11 @@ describe('Bitcoin Decode', () => {
         expect(result.destination.value).toBe(input)
         expect(result.destination.type).toBe('lnaddress')
         expect(result.destination.protocol).toBe('lightning')
+        expect(result.destination.host).toBe('medusa.bz')
+        expect(result.destination.url).toBe(
+          'https://medusa.bz/.well-known/lnurlp/psycarlo'
+        )
+        expect(result.destination).not.toHaveProperty('payRequest')
       })
 
       it('should decode a valid lightning address (wos)', async () => {
@@ -153,14 +206,12 @@ describe('Bitcoin Decode', () => {
         expect(result.destination.value).toBe('psycarlo@medusa.bz')
       })
 
-      it('should return invalid for a non-existent lightning address', async () => {
-        const result = await decode(lightningAddresses.invalid.notfound)
+      it('should use http for an onion domain', async () => {
+        const result = await decode('user@example.onion')
 
-        expect(result.valid).toBe(false)
-        if (result.valid) {
-          return
-        }
-        expect(result.errorCode).toBe('INVALID_LNADDRESS')
+        expect(result.destination.url).toBe(
+          'http://example.onion/.well-known/lnurlp/user'
+        )
       })
 
       it('should return invalid for a lightning address without domain', async () => {
@@ -181,6 +232,21 @@ describe('Bitcoin Decode', () => {
           return
         }
         expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
+      it.each([
+        'a.b-c_d+tag@example.com',
+        'user@pay.example.co.uk',
+        'user@xn--bcher-kva.example',
+        'user@my_shop.example.com',
+        'user@umbrel.local'
+      ])('should decode %s', async (input) => {
+        const result = await decode(input)
+
+        expect(result).toMatchObject({
+          valid: true,
+          destination: { type: 'lnaddress', value: input }
+        })
       })
 
       it.each([
@@ -213,68 +279,124 @@ describe('Bitcoin Decode', () => {
           errorCode: 'INVALID_LNADDRESS'
         })
       })
-    })
 
-    describe('wellKnown', () => {
-      it('should resolve a valid medusa lightning address', async () => {
-        const result = await wellKnown(lightningAddresses.valid.medusa)
+      it.each([
+        'npub1alice@example.com',
+        'lnbc@example.com',
+        'lno1@example.com',
+        'lnurl@example.com',
+        'ark1@example.com'
+      ])('should decode %s although its name starts like another format', async (input) => {
+        const result = await decode(input)
 
-        expect(result).not.toBeNull()
-        if (!result) {
-          return
-        }
-        expect(result.callback).toBeDefined()
-        expect(result.minSendable).toBeDefined()
-        expect(result.maxSendable).toBeDefined()
-      })
-
-      it('should resolve a valid wos lightning address', async () => {
-        const result = await wellKnown(lightningAddresses.valid.wos)
-
-        expect(result).not.toBeNull()
-        if (!result) {
-          return
-        }
-        expect(result.callback).toBeDefined()
-        expect(result.minSendable).toBeDefined()
-        expect(result.maxSendable).toBeDefined()
-      })
-
-      it('should return null for an invalid medusa lightning address', async () => {
-        const result = await wellKnown(lightningAddresses.invalid.medusa)
-
-        expect(result).toBeNull()
-      })
-
-      it('should return null for an invalid wos lightning address', async () => {
-        const result = await wellKnown(lightningAddresses.invalid.wos)
-
-        expect(result).toBeNull()
+        expect(result).toMatchObject({
+          valid: true,
+          kind: 'payment',
+          network: 'unknown',
+          destination: { type: 'lnaddress', value: input }
+        })
       })
     })
 
     describe('well-known request', () => {
-      const payRequest = {
-        tag: 'payRequest',
-        callback: 'https://example.com/api/lnurlp/user/',
-        minSendable: 1000,
-        maxSendable: 100_000_000
-      }
-
       afterEach(() => {
         spyOn(globalThis, 'fetch').mockRestore()
       })
 
       it('should send no request headers, so no CORS preflight is triggered', async () => {
         const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
-          Response.json(payRequest)
+          Response.json(PAY_REQUEST)
         )
 
-        await decode('user@example.com')
+        await decode('user@example.com', RESOLVE)
 
         const init = fetchSpy.mock.calls[0]?.[1]
         expect(init?.method).toBe('GET')
         expect(init?.headers).toBeUndefined()
+      })
+
+      it('should accept an address whose host returns a pay request', async () => {
+        const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+          Response.json(PAY_REQUEST)
+        )
+
+        const result = await decode('User@Example.com', RESOLVE)
+
+        const { tag: _tag, ...payRequest } = PAY_REQUEST
+        expect(result).toMatchObject({
+          valid: true,
+          destination: {
+            type: 'lnaddress',
+            value: 'user@example.com',
+            payRequest
+          }
+        })
+        expect(fetchSpy).toHaveBeenCalledTimes(1)
+        expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+          'https://example.com/.well-known/lnurlp/user'
+        )
+      })
+
+      it.each([
+        'user@umbrel.local',
+        'user@app.localhost',
+        'user@node.internal',
+        'user@node.lan',
+        'user@node.home.arpa'
+      ])('should not send a request for %s', async (input) => {
+        const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+          Response.json(PAY_REQUEST)
+        )
+
+        const result = await decode(input, RESOLVE)
+
+        expect(result).toMatchObject({
+          valid: false,
+          errorCode: 'LNADDRESS_UNREACHABLE'
+        })
+        expect(fetchSpy).not.toHaveBeenCalled()
+      })
+
+      it('should stop waiting after opts.lightning.timeout', async () => {
+        const server = serve({
+          port: 0,
+          fetch: () => new Promise(() => undefined)
+        })
+        const { fetch } = globalThis
+        spyOn(globalThis, 'fetch').mockImplementation((_url, init) =>
+          fetch(server.url, init)
+        )
+
+        const result = await decode('user@example.com', {
+          lightning: { resolve: true, timeout: 20 }
+        })
+        await server.stop(true)
+
+        expect(result).toMatchObject({
+          valid: false,
+          errorCode: 'LNADDRESS_UNREACHABLE',
+          errorMessage: expect.stringContaining('timed out after 20ms')
+        })
+      })
+
+      it.each([
+        [undefined, 5000],
+        [0, 5000],
+        [-1, 5000],
+        [Number.NaN, 5000],
+        [20.5, 21],
+        [Number.POSITIVE_INFINITY, 2 ** 31 - 1]
+      ])('should turn a timeout of %p into %p ms', async (timeout, expected) => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(PAY_REQUEST))
+        const timeoutSpy = spyOn(AbortSignal, 'timeout')
+
+        await decode('user@example.com', {
+          lightning: { resolve: true, timeout }
+        })
+        const limits = timeoutSpy.mock.calls.map(([limit]) => limit)
+        timeoutSpy.mockRestore()
+
+        expect(limits).toEqual([expected])
       })
 
       it('should report an unreachable host as LNADDRESS_UNREACHABLE', async () => {
@@ -282,7 +404,7 @@ describe('Bitcoin Decode', () => {
           new TypeError('Failed to fetch')
         )
 
-        const result = await decode('user@example.com')
+        const result = await decode('user@example.com', RESOLVE)
 
         expect(result.valid).toBe(false)
         if (result.valid) {
@@ -296,7 +418,7 @@ describe('Bitcoin Decode', () => {
         timeout.name = 'TimeoutError'
         spyOn(globalThis, 'fetch').mockRejectedValue(timeout)
 
-        const result = await decode('user@example.com')
+        const result = await decode('user@example.com', RESOLVE)
 
         expect(result.valid).toBe(false)
         if (result.valid) {
@@ -310,13 +432,31 @@ describe('Bitcoin Decode', () => {
           Response.json({ tag: 'payRequest' })
         )
 
-        const result = await decode('user@example.com')
+        const result = await decode('user@example.com', RESOLVE)
 
         expect(result.valid).toBe(false)
         if (result.valid) {
           return
         }
         expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
+      it.each([
+        { ...PAY_REQUEST, tag: 'withdrawRequest' },
+        { ...PAY_REQUEST, tag: undefined },
+        { ...PAY_REQUEST, callback: undefined },
+        { ...PAY_REQUEST, minSendable: undefined },
+        { ...PAY_REQUEST, maxSendable: undefined },
+        { status: 'ERROR', reason: 'User not found' }
+      ])('should report a response that is no pay request as INVALID_LNADDRESS: %j', async (body) => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body))
+
+        const result = await decode('user@example.com', RESOLVE)
+
+        expect(result).toMatchObject({
+          valid: false,
+          errorCode: 'INVALID_LNADDRESS'
+        })
       })
 
       it('should report a timeout while reading the body as LNADDRESS_UNREACHABLE', async () => {
@@ -327,7 +467,7 @@ describe('Bitcoin Decode', () => {
         })
         spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body))
 
-        const result = await decode('user@example.com')
+        const result = await decode('user@example.com', RESOLVE)
 
         expect(result.valid).toBe(false)
         if (result.valid) {
@@ -340,7 +480,7 @@ describe('Bitcoin Decode', () => {
       it('should report a JSON null body as INVALID_LNADDRESS', async () => {
         spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(null))
 
-        const result = await decode('user@example.com')
+        const result = await decode('user@example.com', RESOLVE)
 
         expect(result.valid).toBe(false)
         if (result.valid) {
@@ -354,7 +494,7 @@ describe('Bitcoin Decode', () => {
           new Response('<html></html>')
         )
 
-        const result = await decode('user@example.com')
+        const result = await decode('user@example.com', RESOLVE)
 
         expect(result.valid).toBe(false)
         if (result.valid) {
@@ -363,57 +503,12 @@ describe('Bitcoin Decode', () => {
         expect(result.errorCode).toBe('INVALID_LNADDRESS')
       })
 
-      it.each([
-        'npub1alice@example.com',
-        'lnbc@example.com',
-        'lno1@example.com',
-        'lnurl@example.com',
-        'ark1@example.com'
-      ])('should decode %s although its name starts like another format', async (input) => {
-        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(payRequest))
-
-        const result = await decode(input)
-
-        expect(result).toMatchObject({
-          valid: true,
-          kind: 'payment',
-          network: 'unknown',
-          destination: { type: 'lnaddress', value: input }
-        })
-      })
-
-      it('should not read a network from the name in a BIP-321 URI', async () => {
-        spyOn(globalThis, 'fetch').mockImplementation(async () =>
-          Response.json(payRequest)
-        )
-
-        for (const name of ['mike', 'nora', '1bob', 'arkansas']) {
-          const result = await decode(`bitcoin:?lightning=${name}@example.com`)
-          expect(result).toMatchObject({ valid: true, network: 'unknown' })
-        }
-      })
-
-      it('should read the network of a BIP-321 URI from a rail that states it', async () => {
-        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(payRequest))
-        const onchain = bitcoinAddresses.testnet.p2pkh.valid
-
-        const result = await decode(
-          `bitcoin:${onchain}?lightning=user@example.com`
-        )
-
-        expect(result).toMatchObject({
-          valid: true,
-          destination: { type: 'lnaddress' },
-          network: 'testnet'
-        })
-      })
-
       it('should reject a second @ without contacting any host', async () => {
         const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
-          Response.json(payRequest)
+          Response.json(PAY_REQUEST)
         )
 
-        const result = await decode('user@good.com@evil.com')
+        const result = await decode('user@good.com@evil.com', RESOLVE)
 
         expect(fetchSpy).not.toHaveBeenCalled()
         expect(result.valid).toBe(false)
@@ -421,6 +516,21 @@ describe('Bitcoin Decode', () => {
           return
         }
         expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
+      it('should resolve to the payment details from wellKnown', async () => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(
+          Response.json({ ...PAY_REQUEST, commentAllowed: 100, metadata: '[]' })
+        )
+
+        const result = await wellKnown('user@example.com')
+
+        const { tag: _tag, ...details } = PAY_REQUEST
+        expect(result).toEqual({
+          ...details,
+          commentAllowed: 100,
+          metadata: '[]'
+        })
       })
 
       it('should resolve to null from wellKnown when the host is unreachable', async () => {
@@ -468,6 +578,39 @@ describe('Bitcoin Decode', () => {
       expect(result.destination.value).toBe(input.toLowerCase())
       expect(result.destination.type).toBe('lnurl')
       expect(result.destination.protocol).toBe('lightning')
+      expect(result.destination.host).toBe('wallet.medusa.bz')
+      expect(result.destination.url).toBe(
+        'https://wallet.medusa.bz/lnurlp/9hTbYx'
+      )
+    })
+
+    it.each([
+      ['https://Example.com', 'example.com'],
+      ['https://example.com:8443/pay?id=1', 'example.com:8443'],
+      ['https://my_shop.example.com/pay', 'my_shop.example.com'],
+      ['https://localhost:3000/pay', 'localhost:3000'],
+      ['https://192.168.1.10/pay', '192.168.1.10'],
+      ['https://example.com/pay?to=user@evil.com', 'example.com']
+    ])('should read the host of %s', async (url, host) => {
+      const result = await decode(encodeLnurl(url))
+
+      expect(result).toMatchObject({
+        valid: true,
+        destination: { type: 'lnurl', host, url }
+      })
+    })
+
+    it('should reject an LNURL with a wrong checksum', async () => {
+      const result = await decode(`${encodeLnurl('https://example.com')}q`)
+
+      expect(result).toMatchObject({ valid: false, errorCode: 'INVALID_LNURL' })
+    })
+
+    it('should reject another bech32 string that starts like an LNURL', async () => {
+      const words = bech32.toWords(new TextEncoder().encode('https://a.com'))
+      const result = await decode(bech32.encode('lnurlx', words))
+
+      expect(result).toMatchObject({ valid: false, errorCode: 'INVALID_LNURL' })
     })
 
     it.each([
@@ -493,6 +636,90 @@ describe('Bitcoin Decode', () => {
       const result = await decode(encodeLnurl(url))
 
       expect(result).toMatchObject({ valid: false, errorCode: 'INVALID_LNURL' })
+    })
+
+    describe('resolve', () => {
+      const url = 'https://example.com/pay?id=1'
+
+      afterEach(() => {
+        spyOn(globalThis, 'fetch').mockRestore()
+      })
+
+      it('should accept an LNURL whose endpoint returns a pay request', async () => {
+        const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+          Response.json(PAY_REQUEST)
+        )
+
+        const result = await decode(encodeLnurl(url), RESOLVE)
+
+        const { tag: _tag, ...payRequest } = PAY_REQUEST
+        expect(result).toMatchObject({
+          valid: true,
+          destination: { type: 'lnurl', payRequest }
+        })
+        expect(fetchSpy.mock.calls.map(([target]) => target)).toEqual([url])
+      })
+
+      it.each([
+        { tag: 'withdrawRequest', callback: 'https://example.com', k1: '00' },
+        { status: 'ERROR', reason: 'Not found' },
+        null
+      ])('should reject an endpoint that returns %j', async (body) => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body))
+
+        const result = await decode(encodeLnurl(url), RESOLVE)
+
+        expect(result).toMatchObject({
+          valid: false,
+          errorCode: 'INVALID_LNURL'
+        })
+      })
+
+      it('should stop waiting after opts.lightning.timeout', async () => {
+        spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(PAY_REQUEST))
+        const timeoutSpy = spyOn(AbortSignal, 'timeout')
+
+        await decode(encodeLnurl(url), {
+          lightning: { resolve: true, timeout: 20 }
+        })
+        const limits = timeoutSpy.mock.calls.map(([limit]) => limit)
+        timeoutSpy.mockRestore()
+
+        expect(limits).toEqual([20])
+      })
+
+      it('should report an unreachable endpoint as LNURL_UNREACHABLE', async () => {
+        spyOn(globalThis, 'fetch').mockRejectedValue(
+          new TypeError('Failed to fetch')
+        )
+
+        const result = await decode(encodeLnurl(url), RESOLVE)
+
+        expect(result).toMatchObject({
+          valid: false,
+          errorCode: 'LNURL_UNREACHABLE',
+          errorMessage: 'LNURL endpoint unreachable: Failed to fetch'
+        })
+      })
+
+      it.each([
+        'https://localhost:3000/pay',
+        'https://umbrel.local/pay',
+        'https://box.localdomain/pay',
+        'https://192.168.1.10/pay'
+      ])('should not send a request to %s', async (localUrl) => {
+        const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+          Response.json(PAY_REQUEST)
+        )
+
+        const result = await decode(encodeLnurl(localUrl), RESOLVE)
+
+        expect(result).toMatchObject({
+          valid: false,
+          errorCode: 'LNURL_UNREACHABLE'
+        })
+        expect(fetchSpy).not.toHaveBeenCalled()
+      })
     })
   })
 
@@ -607,6 +834,27 @@ describe('Bitcoin Decode', () => {
       expect(result.network).toBe('mainnet')
     })
 
+    it('should not read a network from the name in a BIP-321 URI', async () => {
+      for (const name of ['mike', 'nora', '1bob', 'arkansas']) {
+        const result = await decode(`bitcoin:?lightning=${name}@example.com`)
+        expect(result).toMatchObject({ valid: true, network: 'unknown' })
+      }
+    })
+
+    it('should read the network of a BIP-321 URI from a rail that states it', async () => {
+      const onchain = bitcoinAddresses.testnet.p2pkh.valid
+
+      const result = await decode(
+        `bitcoin:${onchain}?lightning=user@example.com`
+      )
+
+      expect(result).toMatchObject({
+        valid: true,
+        destination: { type: 'lnaddress' },
+        network: 'testnet'
+      })
+    })
+
     describe('unresolvable rails', () => {
       const onchain = bitcoinAddresses.mainnet.p2tr.valid
 
@@ -620,7 +868,7 @@ describe('Bitcoin Decode', () => {
         )
         const input = `bitcoin:${onchain}?lightning=user@example.com`
 
-        const result = await decode(input)
+        const result = await decode(input, RESOLVE)
 
         expect(result.valid).toBe(true)
         if (!result.valid || result.kind !== 'payment') {
@@ -636,7 +884,7 @@ describe('Bitcoin Decode', () => {
         )
         const input = `bitcoin:${onchain}?lightning=user@example.com`
 
-        const result = await decode(input)
+        const result = await decode(input, RESOLVE)
 
         expect(result.valid).toBe(true)
         if (!result.valid || result.kind !== 'payment') {
@@ -646,12 +894,36 @@ describe('Bitcoin Decode', () => {
         expect(result.destinations[0]?.type).toBe('bitcoin-address')
       })
 
+      it('should keep a lightning address that was not resolved', async () => {
+        const result = await decode(
+          `bitcoin:${onchain}?lightning=user@example.com`
+        )
+
+        expect(result.destinations.map(({ type }) => type)).toEqual([
+          'lnaddress',
+          'bitcoin-address'
+        ])
+      })
+
+      it('should drop a malformed lightning address', async () => {
+        const result = await decode(
+          `bitcoin:${onchain}?lightning=user@example.com/path`
+        )
+
+        expect(result.destinations.map(({ type }) => type)).toEqual([
+          'bitcoin-address'
+        ])
+      })
+
       it('should still fail when no rail resolves', async () => {
         spyOn(globalThis, 'fetch').mockRejectedValue(
           new TypeError('Failed to fetch')
         )
 
-        const result = await decode('bitcoin:?lightning=user@example.com')
+        const result = await decode(
+          'bitcoin:?lightning=user@example.com',
+          RESOLVE
+        )
 
         expect(result.valid).toBe(false)
         if (result.valid) {

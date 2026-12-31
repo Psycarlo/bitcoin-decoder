@@ -11,6 +11,15 @@ const HOST_NAME = /^(?:[a-z0-9_-]{1,63}\.)*[a-z][a-z0-9-]{0,62}$/
 const IPV4_PART = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)'
 const IPV4_ADDRESS = new RegExp(`^${IPV4_PART}(?:\\.${IPV4_PART}){3}$`)
 
+const LOCAL_SUFFIXES = [
+  '.localhost',
+  '.localdomain',
+  '.local',
+  '.internal',
+  '.lan',
+  '.home.arpa'
+]
+
 /** Includes names of one label, such as `localhost`. */
 function isHostName(host: string): boolean {
   return host.length <= MAX_HOST_NAME_LENGTH && HOST_NAME.test(host)
@@ -24,4 +33,12 @@ function isDomainName(host: string): boolean {
   return host.includes('.') && isHostName(host)
 }
 
-export { isDomainName, isHostName, isIpv4Address }
+/** Only looks at the name: a public one can still point to a private address. */
+function isPublicDomainName(host: string): boolean {
+  return (
+    isDomainName(host) &&
+    !LOCAL_SUFFIXES.some((suffix) => host.endsWith(suffix))
+  )
+}
+
+export { isDomainName, isHostName, isIpv4Address, isPublicDomainName }

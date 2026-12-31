@@ -1,11 +1,15 @@
 import { bech32 } from '@scure/base'
-import type { ParsedDestination } from '../types'
+import type {
+  LightningDecodeOptions,
+  ParsedDestination,
+  WellKnown
+} from '../types'
 import { DecodeError } from '../types'
 import { isHostName, isIpv4Address } from './host'
 import { normalizeDestinationValue } from './normalize'
+import { fetchPublicPayRequest } from './pay-request'
 
 const LNURL_PREFIX = 'lnurl'
-const FETCH_TIMEOUT_MS = 5000
 const MAX_PORT = 65_535
 /** Captures the host and the port. Nothing may come before the host: in
  *  `https://good.com@evil.com`, `good.com` is only URL userinfo. Not `new URL()`,
@@ -13,70 +17,93 @@ const MAX_PORT = 65_535
  *  Native only implements in part. */
 const HTTPS_URL = /^https:\/\/([a-z0-9._-]+)(?::(\d{1,5}))?(?:[/?#]|$)/i
 
-function hasPlainHost(url: string): boolean {
-  const [, rawHost = '', port] = HTTPS_URL.exec(url) ?? []
-  const hostname = rawHost.toLowerCase()
-  const isValidPort = port === undefined || Number(port) <= MAX_PORT
-
-  return isValidPort && (isHostName(hostname) || isIpv4Address(hostname))
+type ParsedLnurl = {
+  value: string
+  url: string
+  /** Without the port. */
+  hostname: string
+  host: string
 }
 
-async function lnurl(input: string): Promise<ParsedDestination> {
-  const normalized = normalizeDestinationValue(input)
-  let words: number[]
-
+function decodeUrl(value: string): string {
   try {
-    const decoded = bech32.decode(normalized as `${string}1${string}`, 2000)
+    const { prefix, words } = bech32.decode(
+      value as `${string}1${string}`,
+      2000
+    )
 
-    if (decoded.prefix !== LNURL_PREFIX) {
+    if (prefix !== LNURL_PREFIX) {
       throw new DecodeError(
-        `Invalid HRP: expected "${LNURL_PREFIX}", got "${decoded.prefix}"`,
+        `Invalid HRP: expected "${LNURL_PREFIX}", got "${prefix}"`,
         'INVALID_LNURL'
       )
     }
 
-    words = decoded.words
+    return new TextDecoder().decode(new Uint8Array(bech32.fromWords(words)))
   } catch (error) {
     if (error instanceof DecodeError) {
       throw error
     }
     throw new DecodeError('Invalid LNURL encoding', 'INVALID_LNURL')
   }
+}
 
-  const bytes = bech32.fromWords(words)
-  const url = new TextDecoder().decode(new Uint8Array(bytes))
+function parse(input: string): ParsedLnurl {
+  const value = normalizeDestinationValue(input)
+  const url = decodeUrl(value)
+  const [, rawHost = '', port] = HTTPS_URL.exec(url) ?? []
+  const hostname = rawHost.toLowerCase()
 
-  if (!hasPlainHost(url)) {
+  const isValidHost = isHostName(hostname) || isIpv4Address(hostname)
+  const isValidPort = port === undefined || Number(port) <= MAX_PORT
+  if (!(isValidHost && isValidPort)) {
     throw new DecodeError('LNURL does not contain a valid URL', 'INVALID_LNURL')
   }
 
-  try {
-    const response = await fetch(url, {
-      method: 'GET',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-    })
-    const json = (await response.json()) as Record<string, unknown>
+  const host = port === undefined ? hostname : `${hostname}:${port}`
+  return { value, url, hostname, host }
+}
 
-    if (!json.callback) {
-      throw new DecodeError(
-        'LNURL endpoint returned invalid response',
-        'INVALID_LNURL'
-      )
-    }
-  } catch (error) {
-    if (error instanceof DecodeError) {
-      throw error
-    }
-    throw new DecodeError(`LNURL endpoint unreachable: ${url}`, 'INVALID_LNURL')
+async function resolve(
+  { hostname, url }: ParsedLnurl,
+  timeout?: number
+): Promise<WellKnown> {
+  const result = await fetchPublicPayRequest(hostname, url, timeout)
+
+  if (result.status === 'unreachable') {
+    throw new DecodeError(
+      `LNURL endpoint unreachable: ${result.message}`,
+      'LNURL_UNREACHABLE'
+    )
   }
+  if (result.status === 'invalid') {
+    throw new DecodeError(
+      'LNURL endpoint did not return a pay request',
+      'INVALID_LNURL'
+    )
+  }
+  return result.data
+}
+
+async function lnurl(
+  input: string,
+  opts: LightningDecodeOptions = {}
+): Promise<ParsedDestination> {
+  const parsed = parse(input)
+  const payRequest = opts.resolve
+    ? await resolve(parsed, opts.timeout)
+    : undefined
 
   return {
     destination: {
-      value: normalized,
+      value: parsed.value,
       protocol: 'lightning',
-      type: 'lnurl'
+      type: 'lnurl',
+      host: parsed.host,
+      url: parsed.url,
+      ...(payRequest && { payRequest })
     }
   }
 }
 
-export { lnurl, LNURL_PREFIX }
+export { LNURL_PREFIX, lnurl }
