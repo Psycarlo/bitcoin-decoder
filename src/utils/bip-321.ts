@@ -3,7 +3,11 @@ import {
   type PaymentMethod,
   parseBIP321
 } from 'bip-321'
-import type { Metadata, ParsedDestination } from '../types'
+import type {
+  LightningDecodeOptions,
+  Metadata,
+  ParsedDestination
+} from '../types'
 import { ark } from './ark'
 import { bitcoin } from './bitcoin'
 import { bolt11 } from './bolt11'
@@ -60,11 +64,12 @@ function mergeMetadata(
 
 async function mapPaymentMethod(
   paymentMethod: PaymentMethod & { type: SupportedPaymentType },
+  lightningOpts?: LightningDecodeOptions,
   metadata?: Metadata
 ): Promise<ParsedDestination> {
   if (paymentMethod.type === 'lightning') {
     if (paymentMethod.value.includes('@')) {
-      const parsed = await lightningAddress(paymentMethod.value)
+      const parsed = await lightningAddress(paymentMethod.value, lightningOpts)
       return { ...parsed, metadata: mergeMetadata(metadata, parsed.metadata) }
     }
     const parsed = bolt11(paymentMethod.value)
@@ -94,7 +99,10 @@ function reasonToMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason)
 }
 
-async function parse(result: BIP321ParseResult): Promise<ParseOutcome> {
+async function parse(
+  result: BIP321ParseResult,
+  lightningOpts?: LightningDecodeOptions
+): Promise<ParseOutcome> {
   const metadata = getMetadata(result)
 
   const settled = await Promise.allSettled(
@@ -107,7 +115,7 @@ async function parse(result: BIP321ParseResult): Promise<ParseOutcome> {
           isSupportedType(method.type)
       )
       .sort((a, b) => PROTOCOL_PRIORITY[a.type] - PROTOCOL_PRIORITY[b.type])
-      .map((method) => mapPaymentMethod(method, metadata))
+      .map((method) => mapPaymentMethod(method, lightningOpts, metadata))
   )
 
   const destinations: ParsedDestination[] = []
@@ -124,13 +132,23 @@ async function parse(result: BIP321ParseResult): Promise<ParseOutcome> {
   return { destinations, failures }
 }
 
-async function bip321(input: string): Promise<ParsedDestination[]> {
-  const result = parseBIP321(input)
+/** A `#` ends the query of a URI. `bip-321` reads past it, and would return
+ *  payment methods that other wallets do not see. */
+function withoutFragment(uri: string): string {
+  const start = uri.indexOf('#')
+  return start === -1 ? uri : uri.slice(0, start)
+}
+
+async function bip321(
+  input: string,
+  lightningOpts?: LightningDecodeOptions
+): Promise<ParsedDestination[]> {
+  const result = parseBIP321(withoutFragment(input))
 
   // A rail that fails to resolve must not take the URI down with it: a
   // multi-rail URI stays payable over whichever rail survived. Only fail when
   // none does.
-  const { destinations, failures } = await parse(result)
+  const { destinations, failures } = await parse(result, lightningOpts)
 
   if (destinations.length === 0) {
     const errors = [...result.errors, ...failures]

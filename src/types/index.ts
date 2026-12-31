@@ -42,7 +42,21 @@ export type Destination =
   | {
       /** The decoded destination string (address, invoice, offer, etc.) */
       value: string
-      type: Exclude<DestinationType, 'bitcoin-address'>
+      type: 'lnaddress' | 'lnurl'
+      protocol: Protocol
+      /** Host of `url`, which sees the IP of whoever requests it. Includes the
+       *  port when the URL has one. */
+      host: string
+      /** What paying the destination contacts first, to get the payment details
+       *  (LUD-06 / LUD-16). For an LNURL, it is the encoded URL as is. */
+      url: string
+      /** Present only when `opts.lightning.resolve` is true. */
+      payRequest?: WellKnown
+    }
+  | {
+      /** The decoded destination string (address, invoice, offer, etc.) */
+      value: string
+      type: Exclude<DestinationType, 'bitcoin-address' | 'lnaddress' | 'lnurl'>
       protocol: Protocol
     }
 
@@ -58,6 +72,7 @@ export type ErrorCode =
   | 'INVALID_LNADDRESS'
   | 'LNADDRESS_UNREACHABLE'
   | 'INVALID_LNURL'
+  | 'LNURL_UNREACHABLE'
   | 'INVALID_NIP19'
   | 'NO_PAYMENT_METHODS'
   | 'INVALID_TXID'
@@ -155,7 +170,21 @@ export type TransactionDecodeOptions = {
   timeout?: number
 }
 
+export type LightningDecodeOptions = {
+  /** When true, request the payment details (LUD-06 pay request) of a Lightning
+   *  address or LNURL from its host, which then sees the user's IP. One that has
+   *  none is rejected. In a BIP-321 URI, it is left out of `destinations`. One
+   *  that names an IP address or a local name such as `*.local` is rejected
+   *  without a request, but a redirect from a public host is followed.
+   *  Default false. */
+  resolve?: boolean
+  /** Max time to wait for the host, in ms. Default 5000, which is also used for
+   *  0 and other values that are not positive. */
+  timeout?: number
+}
+
 export type DecodeOptions = {
+  lightning?: LightningDecodeOptions
   nostr?: NostrDecodeOptions
   transaction?: TransactionDecodeOptions
   psbt?: PsbtDecodeOptions
@@ -169,6 +198,8 @@ export type ParsedLNAddress = {
   domain: string
 }
 
+/** As the host sent it. Only checked for being present, so check the values and
+ *  the `callback` URL before use. */
 export type WellKnown = {
   callback: string
   minSendable: number

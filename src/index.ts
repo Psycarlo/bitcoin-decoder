@@ -50,8 +50,11 @@ function decodeBolt12(input: string, offer: string): SuccessPayload {
   }
 }
 
-async function decodeLightningAddress(input: string): Promise<SuccessPayload> {
-  const parsedDestination = await lightningAddress(input)
+async function decodeLightningAddress(
+  input: string,
+  opts: DecodeOptions
+): Promise<SuccessPayload> {
+  const parsedDestination = await lightningAddress(input, opts.lightning)
   const destination = parsedDestination.destination
 
   return {
@@ -62,8 +65,11 @@ async function decodeLightningAddress(input: string): Promise<SuccessPayload> {
   }
 }
 
-async function decodeLnurl(input: string): Promise<SuccessPayload> {
-  const parsedDestination = await lnurl(input)
+async function decodeLnurl(
+  input: string,
+  opts: DecodeOptions
+): Promise<SuccessPayload> {
+  const parsedDestination = await lnurl(input, opts.lightning)
   const destination = parsedDestination.destination
 
   return {
@@ -86,8 +92,11 @@ function decodeArk(input: string): SuccessPayload {
   }
 }
 
-async function decodeBip321(input: string): Promise<SuccessPayload> {
-  const parsedDestinations = await bip321(input)
+async function decodeBip321(
+  input: string,
+  opts: DecodeOptions
+): Promise<SuccessPayload> {
+  const parsedDestinations = await bip321(input, opts.lightning)
 
   const first = parsedDestinations[0]
   if (!first) {
@@ -125,11 +134,14 @@ function decodeBitcoin(input: string): SuccessPayload {
   }
 }
 
-async function decodeInput(input: string): Promise<SuccessPayload> {
+async function decodeInput(
+  input: string,
+  opts: DecodeOptions
+): Promise<SuccessPayload> {
   const lowerInput = input.toLowerCase()
 
   if (lowerInput.startsWith(BIP321_PREFIX)) {
-    return decodeBip321(input)
+    return decodeBip321(input, opts)
   }
 
   if (lowerInput.startsWith(LIGHTNING_PREFIX)) {
@@ -137,7 +149,7 @@ async function decodeInput(input: string): Promise<SuccessPayload> {
   }
 
   if (input.includes('@')) {
-    return await decodeLightningAddress(input)
+    return await decodeLightningAddress(input, opts)
   }
 
   // Before BOLT11, whose `lnbcrt` prefix also matches `lnbcrto1` offers.
@@ -150,7 +162,7 @@ async function decodeInput(input: string): Promise<SuccessPayload> {
   }
 
   if (lowerInput.startsWith(LNURL_PREFIX)) {
-    return await decodeLnurl(input)
+    return await decodeLnurl(input, opts)
   }
 
   if (ARK_PREFIXES.some((prefix) => lowerInput.startsWith(prefix))) {
@@ -229,13 +241,15 @@ async function enrichWithProfile(
  * The format is auto-detected from the input. This function never throws —
  * failures are returned as `{ valid: false, errorCode, errorMessage }`.
  *
- * Lightning addresses (also inside BIP-321 URIs) and bare LNURL strings are
- * checked with a request to the host that they name. Two other lookups are
- * opt-in: Nostr profile fetch (`opts.nostr.fetchProfile`) and transaction
- * lookup (`opts.transaction.fetch`). Everything else decodes fully offline.
+ * Everything decodes offline by default. Three lookups are opt-in: payment
+ * details of a Lightning address or LNURL (`opts.lightning.resolve`), Nostr
+ * profile fetch (`opts.nostr.fetchProfile`) and transaction lookup
+ * (`opts.transaction.fetch`). Without `opts.lightning.resolve`, `valid` only
+ * means well formed: a Lightning address may not exist, and an LNURL may be for
+ * a login or a withdrawal.
  *
  * @param input - The raw string to decode.
- * @param opts - Optional Nostr / transaction / PSBT decode options.
+ * @param opts - Optional Lightning / Nostr / transaction / PSBT decode options.
  * @returns A discriminated union. Narrow on `valid` first, then `kind`.
  *
  * @example
@@ -264,7 +278,11 @@ async function decode(
     // Only payment inputs contain `@`. The name of a Lightning address can look
     // like a Nostr entity or an extended key, as in `npub1…@npub.cash`.
     if (input.includes('@')) {
-      return { valid: true, kind: 'payment', ...(await decodeInput(input)) }
+      return {
+        valid: true,
+        kind: 'payment',
+        ...(await decodeInput(input, opts))
+      }
     }
     const lowerInput = input.toLowerCase()
     if (isNostrInput(lowerInput)) {
@@ -296,7 +314,11 @@ async function decode(
       const data = await fetchTransactionData(txid, opts.transaction)
       return { valid: true, kind: 'transaction', input, txid, data }
     }
-    return { valid: true, kind: 'payment', ...(await decodeInput(input)) }
+    return {
+      valid: true,
+      kind: 'payment',
+      ...(await decodeInput(input, opts))
+    }
   } catch (error) {
     return { ...getErrorCode(error), input }
   }
@@ -319,6 +341,7 @@ export type {
   ExtendedKey,
   ExtendedKeyScriptType,
   ExtendedKeyType,
+  LightningDecodeOptions,
   Metadata,
   Network,
   NostrDecodeOptions,

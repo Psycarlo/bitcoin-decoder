@@ -5,6 +5,30 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `opts.lightning.resolve` requests the payment details of a Lightning address or LNURL from its host and returns them as `payRequest` on the destination. `opts.lightning.timeout` limits the wait. Exported as `LightningDecodeOptions`.
+- `lnaddress` and `lnurl` destinations have a `host` and a `url`: what paying them contacts first.
+
+### Changed
+
+- **Breaking:** `decode` reads Lightning addresses (also inside BIP-321 URIs) and LNURLs offline. Until now it always sent a request to their host, which then saw the user's IP. Pass `{ lightning: { resolve: true } }` to keep that check.
+- **Breaking:** without that check, `valid: true` only means well formed. A Lightning address may not exist, and an LNURL may be for a login or a withdrawal. In a BIP-321 URI, a Lightning address is the primary `destination` even if its host is down. The other payment methods are in `destinations`.
+- **Breaking:** Lightning addresses only take the name characters that LUD-16 allows and a plain domain name. Whitespace, ports, paths, IP addresses, non-ASCII domains and a trailing dot are rejected with `INVALID_LNADDRESS`, and `wellKnown` returns `null` for them. Before, `user@example.com:8080/path?x=1#` sent the request to `https://example.com:8080/path?x=1`.
+- **Breaking:** the host in an LNURL must be an ASCII name without a trailing dot, or an IPv4 address in its usual form, with nothing before it. Others are rejected with `INVALID_LNURL`, such as `https://good.com@evil.com`, where the request goes to `evil.com`.
+- **Breaking:** an LNURL whose host could not be reached returns the new error code `LNURL_UNREACHABLE` instead of `INVALID_LNURL`.
+- **Breaking:** `host` and `url` are required in the `Destination` type for `lnaddress` and `lnurl`.
+- **Breaking:** `wellKnown` returns `null` when the answer does not have `tag: "payRequest"`. Like `resolve`, it requires a LUD-06 pay request: `tag`, `callback`, `minSendable` and `maxSendable`. `resolve` therefore rejects an LNURL for withdrawals.
+- `resolve` rejects a Lightning address or LNURL that names an IP address or a local name, such as `localhost` or `*.local`, without a request. It still follows a redirect from a public host.
+
+### Fixed
+
+- BIP-321: everything after a `#` is ignored. Payment methods and an amount placed there were returned, although other wallets do not read them.
+- Lightning addresses on onion domains use `http`, as LUD-16 says.
+- LNURL: a URL that starts with `HTTPS://` in uppercase is accepted, and invalid padding returns `INVALID_LNURL` instead of `UNKNOWN_FORMAT`.
+
 ## [0.11.0] - 2026-12-23
 
 ### Changed
