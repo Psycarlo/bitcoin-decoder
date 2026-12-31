@@ -1,10 +1,25 @@
 import { bech32 } from '@scure/base'
 import type { ParsedDestination } from '../types'
 import { DecodeError } from '../types'
+import { isHostName, isIpv4Address } from './host'
 import { normalizeDestinationValue } from './normalize'
 
 const LNURL_PREFIX = 'lnurl'
 const FETCH_TIMEOUT_MS = 5000
+const MAX_PORT = 65_535
+/** Captures the host and the port. Nothing may come before the host: in
+ *  `https://good.com@evil.com`, `good.com` is only URL userinfo. Not `new URL()`,
+ *  which reads a host out of `https:///evil.com` and similar, and which React
+ *  Native only implements in part. */
+const HTTPS_URL = /^https:\/\/([a-z0-9._-]+)(?::(\d{1,5}))?(?:[/?#]|$)/i
+
+function hasPlainHost(url: string): boolean {
+  const [, rawHost = '', port] = HTTPS_URL.exec(url) ?? []
+  const hostname = rawHost.toLowerCase()
+  const isValidPort = port === undefined || Number(port) <= MAX_PORT
+
+  return isValidPort && (isHostName(hostname) || isIpv4Address(hostname))
+}
 
 async function lnurl(input: string): Promise<ParsedDestination> {
   const normalized = normalizeDestinationValue(input)
@@ -31,7 +46,7 @@ async function lnurl(input: string): Promise<ParsedDestination> {
   const bytes = bech32.fromWords(words)
   const url = new TextDecoder().decode(new Uint8Array(bytes))
 
-  if (!url.startsWith('https://')) {
+  if (!hasPlainHost(url)) {
     throw new DecodeError('LNURL does not contain a valid URL', 'INVALID_LNURL')
   }
 

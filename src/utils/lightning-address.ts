@@ -1,35 +1,29 @@
 import type { ParsedDestination, ParsedLNAddress, WellKnown } from '../types'
 import { DecodeError } from '../types'
+import { isDomainName } from './host'
 
 const BASE_URL = 'https://'
 const FETCH_TIMEOUT_MS = 5000
+/** The characters that LUD-16 allows, and `+` for tags. A name of only `.` or
+ *  `..` would change the path of the request. */
+const USERNAME = /^(?!\.{1,2}$)[a-z0-9._+-]+$/
 
+// Strict on purpose: both parts end up in a URL, where a port, a path or a
+// second `@` would send the request to somewhere other than the address shown.
 function parse(input: string): ParsedLNAddress {
-  const atIndex = input.indexOf('@')
+  const lowerInput = input.toLowerCase()
+  const atIndex = lowerInput.indexOf('@')
+  const username = lowerInput.slice(0, atIndex)
+  const domain = lowerInput.slice(atIndex + 1)
 
-  if (atIndex < 1) {
+  if (atIndex < 1 || !USERNAME.test(username) || !isDomainName(domain)) {
     throw new DecodeError(
       'Invalid lightning address format',
       'INVALID_LNADDRESS'
     )
   }
 
-  const username = input.slice(0, atIndex)
-  const domain = input.slice(atIndex + 1)
-
-  // A second `@` would make the request go to a host other than the one shown:
-  // in `user@good.com@evil.com`, `good.com` is only URL userinfo for `evil.com`.
-  if (!domain.includes('.') || domain.includes('@')) {
-    throw new DecodeError(
-      'Invalid lightning address format',
-      'INVALID_LNADDRESS'
-    )
-  }
-
-  return {
-    username: username.toLowerCase(),
-    domain: domain.toLowerCase()
-  }
+  return { username, domain }
 }
 
 function endpoint(parsed: ParsedLNAddress): string {

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { bech32 } from '@scure/base'
 import { serve } from 'bun'
 import { nprofileEncode } from 'nostr-tools/nip19'
 import { SimplePool } from 'nostr-tools/pool'
@@ -16,6 +17,11 @@ import { lnurls } from './fixtures/lnurl'
 import { nostrEntities } from './fixtures/nostr'
 import { nostrProfileFixtures } from './fixtures/nostr-profile'
 import { psbts } from './fixtures/psbt'
+
+function encodeLnurl(url: string): string {
+  const words = bech32.toWords(new TextEncoder().encode(url))
+  return bech32.encode('lnurl', words, 2000)
+}
 
 describe('Bitcoin Decode', () => {
   describe('Bolt11', () => {
@@ -175,6 +181,37 @@ describe('Bitcoin Decode', () => {
           return
         }
         expect(result.errorCode).toBe('INVALID_LNADDRESS')
+      })
+
+      it.each([
+        '@example.com',
+        'user@',
+        'user name@example.com',
+        'user/../../admin@example.com',
+        'user?x=1@example.com',
+        'user%2f@example.com',
+        '..@example.com',
+        '₿user@example.com',
+        'user@example.com:8080',
+        'user@example.com/path',
+        'user@example.com?x=1',
+        'user@example.com#x',
+        'user@example.com\\path',
+        'user@example..com',
+        'user@example.com.',
+        'user@bücher.example',
+        'user@127.0.0.1',
+        'user@127.1',
+        'user@0x7f.0x1',
+        `user@${'a'.repeat(64)}.com`,
+        `user@${'a.'.repeat(126)}com`
+      ])('should reject %s', async (input) => {
+        const result = await decode(input)
+
+        expect(result).toMatchObject({
+          valid: false,
+          errorCode: 'INVALID_LNADDRESS'
+        })
       })
     })
 
@@ -431,6 +468,31 @@ describe('Bitcoin Decode', () => {
       expect(result.destination.value).toBe(input.toLowerCase())
       expect(result.destination.type).toBe('lnurl')
       expect(result.destination.protocol).toBe('lightning')
+    })
+
+    it.each([
+      'http://example.com/pay',
+      'https://',
+      'https:///example.com/pay',
+      'https://good.com@evil.com/pay',
+      'https://good.com:443@evil.com/pay',
+      'https://good.com\\@evil.com/pay',
+      'https://good.com\t.evil.com/pay',
+      'https://good..com/pay',
+      'https://good.com:65536/pay',
+      'https://good.com.1/pay',
+      'https://010.0.0.1/pay',
+      'https://127.1/pay',
+      'https://256.1.1.1/pay',
+      'https://2130706433/pay',
+      'https://0x7f.0x1/pay',
+      'https://[::1]/pay',
+      'https://bücher.example/pay',
+      'not a url'
+    ])('should reject an LNURL that holds %j', async (url) => {
+      const result = await decode(encodeLnurl(url))
+
+      expect(result).toMatchObject({ valid: false, errorCode: 'INVALID_LNURL' })
     })
   })
 
