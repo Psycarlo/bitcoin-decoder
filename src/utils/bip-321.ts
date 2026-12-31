@@ -124,8 +124,15 @@ async function parse(result: BIP321ParseResult): Promise<ParseOutcome> {
   return { destinations, failures }
 }
 
+/** A `#` ends the query of a URI. `bip-321` reads past it, and would return
+ *  payment methods that other wallets do not see. */
+function withoutFragment(uri: string): string {
+  const start = uri.indexOf('#')
+  return start === -1 ? uri : uri.slice(0, start)
+}
+
 async function bip321(input: string): Promise<ParsedDestination[]> {
-  const result = parseBIP321(input)
+  const result = parseBIP321(withoutFragment(input))
 
   // A rail that fails to resolve must not take the URI down with it: a
   // multi-rail URI stays payable over whichever rail survived. Only fail when

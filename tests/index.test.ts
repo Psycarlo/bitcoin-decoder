@@ -598,6 +598,39 @@ describe('Bitcoin Decode', () => {
         expect(result.errorMessage).toContain('Lightning address fetch failed')
       })
     })
+
+    describe('fragment', () => {
+      const onchain = bitcoinAddresses.mainnet.p2tr.valid
+      const invoice = bolt11Invoices.mainnet.valid
+
+      it('should ignore payment methods after a #', async () => {
+        const result = await decode(
+          `bitcoin:${onchain}?amount=0.001#&lightning=${invoice}`
+        )
+
+        expect(result.destinations.map(({ value }) => value)).toEqual([onchain])
+        expect(result.metadata?.amount).toBe(100_000)
+      })
+
+      it('should ignore a # right after the address', async () => {
+        const result = await decode(`bitcoin:${onchain}#note`)
+
+        expect(result).toMatchObject({
+          valid: true,
+          destination: { value: onchain }
+        })
+      })
+
+      it('should keep an encoded # in the description', async () => {
+        const result = await decode(
+          `bitcoin:${onchain}?message=Order%20%2342&lightning=${invoice}`
+        )
+
+        expect(result.destinations).toHaveLength(2)
+        expect(result.destination.value).toBe(invoice)
+        expect(result.destinations[1]?.value).toBe(onchain)
+      })
+    })
   })
 
   describe('Bitcoin addresses', () => {
